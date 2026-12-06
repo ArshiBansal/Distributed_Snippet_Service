@@ -9,6 +9,10 @@ export class ApiError extends Error {
   }
 }
 
+export function isInvalidSessionError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }

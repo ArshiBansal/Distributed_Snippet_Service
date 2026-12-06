@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ApiError, api, getToken, saveToken } from "./api";
+import { ApiError, api, getToken, isInvalidSessionError, saveToken } from "./api";
 import { validateDraft } from "./validation";
 import type { Account, Snippet, SnippetDraft, SnippetSummary, SnippetVersion, Visibility } from "./types";
 
@@ -23,6 +23,7 @@ function App() {
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [authMessage, setAuthMessage] = useState("");
+  const [sessionMessage, setSessionMessage] = useState("");
   const [scope, setScope] = useState<"public" | "mine">("public");
   const [query, setQuery] = useState("");
   const [searchInput, setSearchInput] = useState("");
@@ -67,11 +68,19 @@ function App() {
     }
     let active = true;
     api.me().then((user) => {
-      if (active) setAccount(user);
-    }).catch(() => {
       if (active) {
+        setAccount(user);
+        setSessionMessage("");
+      }
+    }).catch((error: unknown) => {
+      if (!active) return;
+      if (isInvalidSessionError(error)) {
         saveToken(null);
         setAccount(null);
+        setSessionMessage("Your saved session is no longer valid. Please sign in again.");
+      } else {
+        const detail = error instanceof Error ? `: ${error.message}` : "";
+        setSessionMessage(`Could not verify your saved session${detail}. Your sign-in is still saved.`);
       }
     });
     return () => { active = false; };
@@ -99,6 +108,7 @@ function App() {
       );
       saveToken(result.token);
       setAccount(result.user);
+      setSessionMessage("");
       setScope("mine");
       setPage(1);
       setAuthOpen(false);
@@ -118,6 +128,7 @@ function App() {
     }
     saveToken(null);
     setAccount(null);
+    setSessionMessage("");
     setScope("public");
     setSelected(null);
     resetEditor();
@@ -228,12 +239,19 @@ function App() {
 
   async function openRaw() {
     if (!selected) return;
+    const rawWindow = window.open("about:blank", "_blank");
+    if (!rawWindow) {
+      setFormMessage("Your browser blocked the Raw window. Allow pop-ups and try again.");
+      return;
+    }
+    rawWindow.opener = null;
     try {
       const blob = await api.raw(selected.id, viewPassword || undefined);
       const url = URL.createObjectURL(blob);
-      window.open(url, "_blank", "noopener,noreferrer");
+      rawWindow.location.replace(url);
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (error) {
+      rawWindow.close();
       setFormMessage(error instanceof Error ? error.message : "Unable to load raw snippet.");
     }
   }
@@ -270,6 +288,7 @@ function App() {
       </header>
 
       <main className="page">
+        {sessionMessage && <p className="notice" role="alert">{sessionMessage}</p>}
         <section className="hero">
           <div>
             <p className="eyebrow"><span className="status-pip" /> A quiet place for your code</p>
