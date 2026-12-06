@@ -61,7 +61,8 @@ public class SnippetService {
             condition = "@snippetService.noUnexpiredExpiringPublicSnippets()")
     public SnippetPage searchPublic(String query, int page, int size) {
         validateSearch(query, page, size);
-        Page<Snippet> result = snippets.searchPublic(query.trim(), Instant.now(), pageRequest(page, size, "createdAt"));
+        Page<Snippet> result = snippets.searchPublic(
+                escapeLikeWildcards(query.trim()), Instant.now(), pageRequest(page, size, "createdAt"));
         return toPage(result, page, size);
     }
 
@@ -73,7 +74,7 @@ public class SnippetService {
     public SnippetPage searchOwned(Account owner, String query, int page, int size) {
         validateSearch(query, page, size);
         Page<Snippet> result = snippets.searchOwned(
-                owner, query.trim(), Instant.now(), pageRequest(page, size, "updatedAt"));
+                owner, escapeLikeWildcards(query.trim()), Instant.now(), pageRequest(page, size, "updatedAt"));
         return toPage(result, page, size);
     }
 
@@ -98,6 +99,7 @@ public class SnippetService {
     public SnippetView update(String id, Account owner, SnippetRequest request) {
         validateRequest(request, true);
         Snippet snippet = snippets.findByIdAndOwner(id, owner).orElseThrow(ApiException::notFound);
+        ensureActive(snippet);
         Instant now = Instant.now();
         String passwordHash = request.clearPassword()
                 ? null
@@ -140,10 +142,14 @@ public class SnippetService {
             throw ApiException.notFound();
         }
         Snippet snippet = snippets.findById(id).orElseThrow(ApiException::notFound);
+        ensureActive(snippet);
+        return snippet;
+    }
+
+    private static void ensureActive(Snippet snippet) {
         if (snippet.getExpiresAt() != null && !snippet.getExpiresAt().isAfter(Instant.now())) {
             throw ApiException.notFound();
         }
-        return snippet;
     }
 
     private void verifyPassword(Snippet snippet, String password, boolean isOwner) {
@@ -209,6 +215,10 @@ public class SnippetService {
         if (page < 1 || size < 1 || size > 50) {
             throw ApiException.badRequest("Page must be positive and size must be between 1 and 50.");
         }
+    }
+
+    private static String escapeLikeWildcards(String query) {
+        return query.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     private static PageRequest pageRequest(int page, int size, String sortBy) {

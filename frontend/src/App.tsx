@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ApiError, api, getToken, isInvalidSessionError, saveToken } from "./api";
+import { pageAfterDeletingItem } from "./pagination";
 import { validateDraft } from "./validation";
 import type { Account, Snippet, SnippetDraft, SnippetSummary, SnippetVersion, Visibility } from "./types";
 
@@ -218,10 +219,18 @@ function App() {
   async function deleteSnippet() {
     if (!selected || !window.confirm("Delete this snippet and its version history? This cannot be undone.")) return;
     try {
+      const wasOnCurrentPage = items.some((item) => item.id === selected.id);
       await api.remove(selected.id);
       setSelected(null);
       setHistory(null);
-      await loadSnippets();
+      if (wasOnCurrentPage) {
+        const nextPage = pageAfterDeletingItem(page, total, 10);
+        setPage(nextPage);
+        setTotal((currentTotal) => Math.max(0, currentTotal - 1));
+        if (nextPage === page) await loadSnippets();
+      } else {
+        await loadSnippets();
+      }
     } catch (error) {
       setFormMessage(error instanceof Error ? error.message : "Unable to delete snippet.");
     }

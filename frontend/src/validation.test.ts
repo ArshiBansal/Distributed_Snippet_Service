@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { pageAfterDeletingItem } from "./pagination";
 import { validateDraft } from "./validation";
 import type { SnippetDraft } from "./types";
 
@@ -11,6 +12,16 @@ const emptyDraft: SnippetDraft = {
   expiresIn: "",
   clearPassword: false,
 };
+
+describe("pageAfterDeletingItem", () => {
+  it("moves back when deleting the only item on the last page", () => {
+    expect(pageAfterDeletingItem(3, 21, 10)).toBe(2);
+  });
+
+  it("keeps the current page when it still has results", () => {
+    expect(pageAfterDeletingItem(2, 20, 10)).toBe(2);
+  });
+});
 
 describe("validateDraft", () => {
   it("accepts a normal snippet and rejects content above the byte limit", () => {

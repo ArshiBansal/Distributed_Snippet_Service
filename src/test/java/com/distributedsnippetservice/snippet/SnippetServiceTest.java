@@ -2,19 +2,25 @@ package com.distributedsnippetservice.snippet;
 
 import com.distributedsnippetservice.account.Account;
 import com.distributedsnippetservice.common.ApiException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -62,6 +68,43 @@ class SnippetServiceTest {
         assertEquals(existing.getExpiresAt(), updated.expiresAt());
         assertEquals("$2a$hash", existing.getPasswordHash());
         verify(versions).save(any(SnippetVersion.class));
+    }
+
+    @Test
+    void updateRejectsExpiredSnippetsWithoutChangingThemAndHidesThemFromNonOwners() {
+        Account owner = new Account("owner", "encoded");
+        Account other = new Account("other", "encoded");
+        Snippet expired = new Snippet(
+                "0123456789abcdef0123456789abcdef", owner, "title", "original",
+                "plaintext", Visibility.PUBLIC, null, Instant.now().minusSeconds(1), Instant.now().minusSeconds(60));
+        when(snippets.findByIdAndOwner(expired.getId(), owner)).thenReturn(Optional.of(expired));
+
+        ApiException ownerError = assertThrows(ApiException.class, () ->
+                service.update(expired.getId(), owner, request("replacement", null, 3600L, false)));
+        ApiException otherError = assertThrows(ApiException.class, () ->
+                service.update(expired.getId(), other, request("replacement", null, 3600L, false)));
+
+        assertEquals(HttpStatus.NOT_FOUND, ownerError.getStatus());
+        assertEquals(HttpStatus.NOT_FOUND, otherError.getStatus());
+        assertEquals("original", expired.getContent());
+        assertEquals(1, expired.getCurrentVersion());
+        verify(snippets, never()).save(any(Snippet.class));
+        verify(versions, never()).save(any(SnippetVersion.class));
+    }
+
+    @Test
+    void searchEscapesLikeWildcardsForPublicAndOwnedListings() {
+        Account owner = new Account("owner", "encoded");
+        when(snippets.searchPublic(anyString(), any(Instant.class), any(Pageable.class))).thenReturn(Page.empty());
+        when(snippets.searchOwned(any(Account.class), anyString(), any(Instant.class), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        service.searchPublic("  50%_off!  ", 1, 10);
+        service.searchOwned(owner, "  50%_off!  ", 1, 10);
+
+        verify(snippets).searchPublic(eq("50!%!_off!!"), any(Instant.class), any(Pageable.class));
+        verify(snippets).searchOwned(
+                eq(owner), eq("50!%!_off!!"), any(Instant.class), any(Pageable.class));
     }
 
     @Test

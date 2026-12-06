@@ -15,9 +15,9 @@ public interface SnippetRepository extends JpaRepository<Snippet, String> {
         select s from Snippet s
         where s.visibility = com.distributedsnippetservice.snippet.Visibility.PUBLIC
           and (s.expiresAt is null or s.expiresAt > :now)
-          and (:query = '' or lower(s.title) like lower(concat('%', :query, '%'))
-               or lower(s.content) like lower(concat('%', :query, '%'))
-               or lower(s.language) like lower(concat('%', :query, '%')))
+          and (:query = '' or lower(s.title) like lower(concat('%', :query, '%')) escape '!'
+               or lower(s.content) like lower(concat('%', :query, '%')) escape '!'
+               or lower(s.language) like lower(concat('%', :query, '%')) escape '!')
         """)
     Page<Snippet> searchPublic(@Param("query") String query, @Param("now") Instant now, Pageable pageable);
 
@@ -25,9 +25,9 @@ public interface SnippetRepository extends JpaRepository<Snippet, String> {
         select s from Snippet s
         where s.owner = :owner
           and (s.expiresAt is null or s.expiresAt > :now)
-          and (:query = '' or lower(s.title) like lower(concat('%', :query, '%'))
-               or lower(s.content) like lower(concat('%', :query, '%'))
-               or lower(s.language) like lower(concat('%', :query, '%')))
+          and (:query = '' or lower(s.title) like lower(concat('%', :query, '%')) escape '!'
+               or lower(s.content) like lower(concat('%', :query, '%')) escape '!'
+               or lower(s.language) like lower(concat('%', :query, '%')) escape '!')
         """)
     Page<Snippet> searchOwned(@Param("owner") Account owner, @Param("query") String query,
                               @Param("now") Instant now, Pageable pageable);
