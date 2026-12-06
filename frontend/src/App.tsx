@@ -1,0 +1,479 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { ApiError, api, getToken, saveToken } from "./api";
+import { validateDraft } from "./validation";
+import type { Account, Snippet, SnippetDraft, SnippetSummary, SnippetVersion, Visibility } from "./types";
+
+const blankDraft = (): SnippetDraft => ({
+  title: "",
+  content: "",
+  language: "plaintext",
+  visibility: "PUBLIC",
+  password: "",
+  expiresIn: "",
+  clearPassword: false,
+});
+
+function prettyDate(date: string): string {
+  return new Date(date).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function App() {
+  const [account, setAccount] = useState<Account | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authMessage, setAuthMessage] = useState("");
+  const [scope, setScope] = useState<"public" | "mine">("public");
+  const [query, setQuery] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<SnippetSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [draft, setDraft] = useState<SnippetDraft>(blankDraft);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingHadPassword, setEditingHadPassword] = useState(false);
+  const [formMessage, setFormMessage] = useState("");
+  const [selected, setSelected] = useState<Snippet | null>(null);
+  const [viewPassword, setViewPassword] = useState("");
+  const [passwordTarget, setPasswordTarget] = useState<string | null>(null);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [passwordMessage, setPasswordMessage] = useState("");
+  const [history, setHistory] = useState<SnippetVersion[] | null>(null);
+  const [historyMessage, setHistoryMessage] = useState("");
+  const [historyVersion, setHistoryVersion] = useState<SnippetVersion | null>(null);
+  const [copyMessage, setCopyMessage] = useState("");
+  const sharedLinkHandled = useRef(false);
+
+  const loadSnippets = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await api.list(scope, query, page);
+      setItems(result.items);
+      setTotal(result.total);
+    } catch (error) {
+      setItems([]);
+      setTotal(0);
+      setFormMessage(error instanceof Error ? error.message : "Could not load snippets.");
+    } finally {
+      setLoading(false);
+    }
+  }, [scope, query, page]);
+
+  useEffect(() => {
+    if (!getToken()) {
+      setAccount(null);
+      return;
+    }
+    let active = true;
+    api.me().then((user) => {
+      if (active) setAccount(user);
+    }).catch(() => {
+      if (active) {
+        saveToken(null);
+        setAccount(null);
+      }
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    void loadSnippets();
+  }, [loadSnippets]);
+
+  const pageCount = useMemo(() => Math.max(1, Math.ceil(total / 10)), [total]);
+  const isEditing = editingId !== null;
+
+  function updateDraft<K extends keyof SnippetDraft>(key: K, value: SnippetDraft[K]) {
+    setDraft((current) => ({ ...current, [key]: value }));
+  }
+
+  async function handleAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    try {
+      const result = await api.authenticate(
+        authMode,
+        String(formData.get("username") ?? ""),
+        String(formData.get("password") ?? ""),
+      );
+      saveToken(result.token);
+      setAccount(result.user);
+      setScope("mine");
+      setPage(1);
+      setAuthOpen(false);
+      setAuthMessage("");
+      setFormMessage("");
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Unable to authenticate.");
+    }
+  }
+
+  async function signOut() {
+    let warning = "";
+    try {
+      await api.logout();
+    } catch (error) {
+      warning = `The local token was removed, but the server session could not be revoked: ${error instanceof Error ? error.message : "request failed"}`;
+    }
+    saveToken(null);
+    setAccount(null);
+    setScope("public");
+    setSelected(null);
+    resetEditor();
+    if (warning) setFormMessage(warning);
+  }
+
+  function resetEditor() {
+    setDraft(blankDraft());
+    setEditingId(null);
+    setEditingHadPassword(false);
+    setFormMessage("");
+  }
+
+  async function openSnippet(id: string, password?: string) {
+    try {
+      const snippet = await api.get(id, password);
+      setSelected(snippet);
+      setViewPassword(password ?? "");
+      setPasswordTarget(null);
+      setPasswordInput("");
+      setPasswordMessage("");
+      setHistory(null);
+      setHistoryVersion(null);
+      setCopyMessage("");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401 && error.message.includes("snippet password")) {
+        setPasswordTarget(id);
+        if (passwordTarget !== id) setPasswordInput("");
+        setPasswordMessage(error.message);
+      } else {
+        setFormMessage(error instanceof Error ? error.message : "Unable to open snippet.");
+      }
+    }
+  }
+
+  useEffect(() => {
+    const sharedId = new URLSearchParams(window.location.search).get("snippet");
+    if (sharedId && !sharedLinkHandled.current) {
+      sharedLinkHandled.current = true;
+      void openSnippet(sharedId);
+    }
+  }, []);
+
+  async function saveSnippet(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!account) {
+      setAuthMode("login");
+      setAuthOpen(true);
+      setFormMessage("Sign in or create an account before saving a snippet.");
+      return;
+    }
+    const error = validateDraft(draft);
+    if (error) {
+      setFormMessage(error);
+      return;
+    }
+    try {
+      const saved = await api.save(editingId, draft);
+      resetEditor();
+      setScope("mine");
+      setPage(1);
+      setQuery("");
+      setSearchInput("");
+      setSelected(saved);
+    } catch (saveError) {
+      setFormMessage(saveError instanceof Error ? saveError.message : "Unable to save snippet.");
+    }
+  }
+
+  function editSnippet(snippet: Snippet) {
+    setDraft({
+      title: snippet.title,
+      content: snippet.content,
+      language: snippet.language,
+      visibility: snippet.visibility,
+      password: "",
+      expiresIn: "keep",
+      clearPassword: false,
+    });
+    setEditingId(snippet.id);
+    setEditingHadPassword(snippet.hasPassword);
+    setSelected(null);
+    setFormMessage("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function deleteSnippet() {
+    if (!selected || !window.confirm("Delete this snippet and its version history? This cannot be undone.")) return;
+    try {
+      await api.remove(selected.id);
+      setSelected(null);
+      setHistory(null);
+      await loadSnippets();
+    } catch (error) {
+      setFormMessage(error instanceof Error ? error.message : "Unable to delete snippet.");
+    }
+  }
+
+  async function loadHistory() {
+    if (!selected) return;
+    setHistoryMessage("");
+    try {
+      setHistory(await api.history(selected.id));
+    } catch (error) {
+      setHistoryMessage(error instanceof Error ? error.message : "Unable to load version history.");
+    }
+  }
+
+  async function openRaw() {
+    if (!selected) return;
+    try {
+      const blob = await api.raw(selected.id, viewPassword || undefined);
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener,noreferrer");
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) {
+      setFormMessage(error instanceof Error ? error.message : "Unable to load raw snippet.");
+    }
+  }
+
+  async function copySnippetLink() {
+    if (!selected) return;
+    const link = `${window.location.origin}/?snippet=${encodeURIComponent(selected.id)}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopyMessage("Link copied.");
+    } catch {
+      setCopyMessage(link);
+    }
+  }
+
+  function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPage(1);
+    setQuery(searchInput.trim());
+  }
+
+  return (
+    <>
+      <header className="topbar">
+        <a className="brand" href="/" aria-label="Snippet home">
+          <span className="brand-mark">&lt;/&gt;</span><span>snippet<span className="brand-dot">.</span></span>
+        </a>
+        <div className="top-actions">
+          <span className="account-label">{account ? `Signed in as ${account.username}` : "Not signed in"}</span>
+          {account
+            ? <button className="button button-quiet" onClick={() => void signOut()}>Sign out</button>
+            : <button className="button button-quiet" onClick={() => { setAuthMode("login"); setAuthOpen(true); }}>Sign in</button>}
+        </div>
+      </header>
+
+      <main className="page">
+        <section className="hero">
+          <div>
+            <p className="eyebrow"><span className="status-pip" /> A quiet place for your code</p>
+            <h1>Share a snippet.<br /><span>Keep the context.</span></h1>
+            <p className="hero-copy">Save a small piece of code, choose who can see it, and come back whenever you need it.</p>
+          </div>
+          <div className="hero-decoration" aria-hidden="true"><span>01</span><i /><span>101</span><i /><span>010</span></div>
+        </section>
+
+        <section className="workspace">
+          <section className="editor-panel panel">
+            <div className="panel-heading">
+              <div><p className="eyebrow">YOUR WORKSPACE</p><h2>{isEditing ? "Edit snippet" : "New snippet"}</h2></div>
+              {isEditing && <span className="version-label">NEW VERSION</span>}
+            </div>
+            <form onSubmit={saveSnippet}>
+              <label className="field-label" htmlFor="snippet-title">Title</label>
+              <input id="snippet-title" maxLength={120} value={draft.title} placeholder="A useful little function"
+                onChange={(event) => updateDraft("title", event.target.value)} required />
+              <div className="editor-meta">
+                <label className="field-label" htmlFor="snippet-language">Language</label>
+                <input id="snippet-language" maxLength={32} value={draft.language}
+                  onChange={(event) => updateDraft("language", event.target.value)} />
+                <span className="editor-hint">Plain text is always safe to share</span>
+              </div>
+              <div className="code-wrap">
+                <div className="line-count" aria-hidden="true">
+                  {Array.from({ length: Math.max(1, draft.content.split("\n").length) }, (_, index) => index + 1).join("\n")}
+                </div>
+                <textarea value={draft.content} spellCheck={false} autoCapitalize="off" autoComplete="off"
+                  placeholder="// Paste or write your snippet here…"
+                  onChange={(event) => updateDraft("content", event.target.value)} required />
+              </div>
+              <div className="form-grid">
+                <div><label className="field-label" htmlFor="visibility">Who can view</label>
+                  <select id="visibility" value={draft.visibility}
+                    onChange={(event) => updateDraft("visibility", event.target.value as Visibility)}>
+                    <option value="PUBLIC">Public — listed for everyone</option>
+                    <option value="UNLISTED">Unlisted — link only</option>
+                    <option value="PRIVATE">Private — only you</option>
+                  </select>
+                </div>
+                <div><label className="field-label" htmlFor="expiration">Expires</label>
+                  <select id="expiration" value={draft.expiresIn} onChange={(event) => updateDraft("expiresIn", event.target.value)}>
+                    <option value="">Never</option>
+                    <option value="3600">In 1 hour</option>
+                    <option value="86400">In 1 day</option>
+                    <option value="604800">In 7 days</option>
+                    <option value="2592000">In 30 days</option>
+                    {isEditing && <option value="keep">Keep current expiration</option>}
+                  </select>
+                </div>
+              </div>
+              <div className="password-field">
+                <label className="field-label" htmlFor="snippet-password">
+                  Optional view password <span>{isEditing && editingHadPassword ? "Leave blank to keep current" : "4–72 UTF-8 bytes"}</span>
+                </label>
+                <input id="snippet-password" type="password" maxLength={72} value={draft.password}
+                  placeholder="Protect this snippet" onChange={(event) => updateDraft("password", event.target.value)} />
+                {isEditing && editingHadPassword && (
+                  <label className="checkbox-line"><input type="checkbox" checked={draft.clearPassword}
+                    onChange={(event) => updateDraft("clearPassword", event.target.checked)} /> Remove the current password</label>
+                )}
+              </div>
+              <div className="form-footer">
+                <span className="size-note">{new TextEncoder().encode(draft.content).length.toLocaleString()} / 100,000 bytes</span>
+                <div className="button-row">
+                  {isEditing && <button className="button button-quiet" type="button" onClick={resetEditor}>Cancel edit</button>}
+                  <button className="button button-primary" type="submit">{isEditing ? "Save version" : "Create snippet"} <span aria-hidden="true">↗</span></button>
+                </div>
+              </div>
+              {formMessage && <p className="notice" role="status">{formMessage}</p>}
+            </form>
+          </section>
+
+          <aside className="side-column">
+            <section className="panel library-panel">
+              <div className="library-heading">
+                <div><p className="eyebrow">THE LIBRARY</p><h2>{scope === "mine" ? "My snippets" : "Public snippets"}</h2></div>
+                {account && <button className="text-button" onClick={() => { setScope(scope === "mine" ? "public" : "mine"); setPage(1); }}>
+                  {scope === "mine" ? "Public snippets" : "My snippets"}
+                </button>}
+              </div>
+              <form className="search-form" onSubmit={search}>
+                <label className="sr-only" htmlFor="search-query">Search snippets</label>
+                <input id="search-query" type="search" maxLength={100} value={searchInput}
+                  placeholder="Search snippets…" onChange={(event) => setSearchInput(event.target.value)} />
+                <button type="submit" aria-label="Search">⌕</button>
+              </form>
+              <div className="snippet-list" aria-live="polite">
+                {loading ? <p className="empty-state">Loading snippets…</p>
+                  : items.length === 0 ? <p className="empty-state">
+                    {scope === "mine" ? "You have not saved any snippets yet." : "No public snippets yet. Your first one could be here."}
+                  </p>
+                    : items.map((snippet) => (
+                      <button className="snippet-card" key={snippet.id} onClick={() => void openSnippet(snippet.id)}>
+                        <span><span className="snippet-name">{snippet.title}</span>
+                          <span className="snippet-sub">v{snippet.version} · {prettyDate(snippet.createdAt)}</span></span>
+                        <span className="snippet-tags">
+                          {snippet.visibility !== "PUBLIC" && <span className={`visibility-tag ${snippet.visibility.toLowerCase()}`}>{snippet.visibility.toLowerCase()}</span>}
+                          {snippet.hasPassword && <span className="password-tag" title="Password protected">⌑</span>}
+                          <span className="snippet-lang">{snippet.language}</span>
+                        </span>
+                      </button>
+                    ))}
+              </div>
+              <div className="list-footer">
+                <span>{total ? `${Math.min((page - 1) * 10 + items.length, total)} / ${total}` : "0 snippets"}</span>
+                <div className="pager">
+                  <button className="text-button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>←</button>
+                  <span>{page} / {pageCount}</span>
+                  <button className="text-button" disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>→</button>
+                </div>
+              </div>
+            </section>
+            <div className="privacy-note"><span className="lock-icon">◇</span><p><strong>Your snippets, your rules.</strong><br />Unlisted snippets stay out of search. Private snippets are only visible to your account.</p></div>
+          </aside>
+        </section>
+        <footer><span>DISTRIBUTED SNIPPET SERVICE</span><span>Small thoughts. Shared carefully.</span></footer>
+      </main>
+
+      {authOpen && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAuthOpen(false); }}>
+          <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+            <button className="dialog-close" aria-label="Close" onClick={() => setAuthOpen(false)}>×</button>
+            <p className="eyebrow">YOUR ACCOUNT</p>
+            <h2 id="auth-title">{authMode === "login" ? "Welcome back" : "Create your account"}</h2>
+            <p className="dialog-copy">Sign in to create, manage, and keep track of your snippets.</p>
+            <form onSubmit={handleAuth}>
+              <label className="field-label" htmlFor="username">Username</label>
+              <input id="username" name="username" autoComplete="username" minLength={3} maxLength={32} required />
+              <label className="field-label" htmlFor="account-password">Password</label>
+              <input id="account-password" name="password" type="password"
+                autoComplete={authMode === "register" ? "new-password" : "current-password"}
+                minLength={10} maxLength={72} required />
+              {authMessage && <p className="notice" role="alert">{authMessage}</p>}
+              <button className="button button-primary auth-submit" type="submit">
+                {authMode === "login" ? "Sign in" : "Create account"} <span>↗</span>
+              </button>
+            </form>
+            <p className="auth-switch">
+              {authMode === "login" ? "New here?" : "Already have an account?"}
+              <button className="text-button" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setAuthMessage(""); }}>
+                {authMode === "login" ? "Create an account" : "Sign in"}
+              </button>
+            </p>
+          </section>
+        </div>
+      )}
+
+      {passwordTarget && (
+        <div className="modal-backdrop">
+          <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="password-title">
+            <button className="dialog-close" aria-label="Close" onClick={() => setPasswordTarget(null)}>×</button>
+            <p className="eyebrow">PASSWORD PROTECTED</p><h2 id="password-title">Unlock snippet</h2>
+            <p className="dialog-copy">Enter the password shared by the snippet owner.</p>
+            <form onSubmit={(event) => { event.preventDefault(); void openSnippet(passwordTarget, passwordInput); }}>
+              <label className="field-label" htmlFor="view-password">Snippet password</label>
+              <input id="view-password" type="password" autoComplete="off" value={passwordInput}
+                onChange={(event) => setPasswordInput(event.target.value)} required />
+              {passwordMessage && <p className="notice" role="alert">{passwordMessage}</p>}
+              <button className="button button-primary auth-submit" type="submit">View snippet <span>↗</span></button>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {selected && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}>
+          <section className="dialog view-dialog" role="dialog" aria-modal="true" aria-labelledby="view-title">
+            <button className="dialog-close" aria-label="Close" onClick={() => setSelected(null)}>×</button>
+            <p className="eyebrow">{selected.language.toUpperCase()} · {selected.visibility.toLowerCase()}</p>
+            <h2 id="view-title">{historyVersion ? `${historyVersion.title} · version ${historyVersion.version}` : selected.title}</h2>
+            <div className="view-tools">
+              <span className="view-info">Version {selected.version} · Updated {new Date(selected.updatedAt).toLocaleString()}
+                {selected.expiresAt && ` · Expires ${new Date(selected.expiresAt).toLocaleString()}`}
+              </span>
+              <div className="button-row">
+                {selected.visibility !== "PRIVATE" && (
+                  <button className="button button-small button-quiet" onClick={() => void copySnippetLink()}>Copy link</button>
+                )}
+                {selected.isOwner && <button className="button button-small button-quiet" onClick={() => void loadHistory()}>History</button>}
+                <button className="button button-small button-quiet" onClick={() => void openRaw()}>Raw</button>
+                {selected.isOwner && <>
+                  <button className="button button-small button-quiet" onClick={() => editSnippet(selected)}>Edit</button>
+                  <button className="button button-small button-danger" onClick={() => void deleteSnippet()}>Delete</button>
+                </>}
+              </div>
+            </div>
+            <pre className="view-code"><code>{historyVersion ? historyVersion.content : selected.content}</code></pre>
+            {copyMessage && <p className="copy-message" role="status">{copyMessage}</p>}
+            {historyMessage && <p className="notice" role="alert">{historyMessage}</p>}
+            {history && <div className="versions-panel">
+              {history.map((version) => (
+                <button className="version-entry" key={version.version} onClick={() => setHistoryVersion(version)}>
+                  <span>Version {version.version} · {new Date(version.createdAt).toLocaleString()}</span><span>View</span>
+                </button>
+              ))}
+            </div>}
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default App;
