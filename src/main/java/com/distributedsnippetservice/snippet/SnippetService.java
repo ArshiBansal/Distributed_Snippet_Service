@@ -6,7 +6,6 @@ import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -62,7 +61,7 @@ public class SnippetService {
     public SnippetPage searchPublic(String query, int page, int size) {
         validateSearch(query, page, size);
         Page<Snippet> result = snippets.searchPublic(
-                escapeLikeWildcards(query.trim()), Instant.now(), pageRequest(page, size, "createdAt"));
+                query.trim(), Instant.now(), pageRequest(page, size));
         return toPage(result, page, size);
     }
 
@@ -74,7 +73,7 @@ public class SnippetService {
     public SnippetPage searchOwned(Account owner, String query, int page, int size) {
         validateSearch(query, page, size);
         Page<Snippet> result = snippets.searchOwned(
-                owner, escapeLikeWildcards(query.trim()), Instant.now(), pageRequest(page, size, "updatedAt"));
+                owner.getId(), query.trim(), Instant.now(), pageRequest(page, size));
         return toPage(result, page, size);
     }
 
@@ -217,12 +216,8 @@ public class SnippetService {
         }
     }
 
-    private static String escapeLikeWildcards(String query) {
-        return query.replace("!", "!!").replace("%", "!%").replace("_", "!_");
-    }
-
-    private static PageRequest pageRequest(int page, int size, String sortBy) {
-        return PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, sortBy));
+    private static PageRequest pageRequest(int page, int size) {
+        return PageRequest.of(page - 1, size);
     }
 
     private static SnippetPage toPage(Page<Snippet> result, int page, int size) {

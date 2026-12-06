@@ -11,25 +11,33 @@ import java.time.Instant;
 import java.util.Optional;
 
 public interface SnippetRepository extends JpaRepository<Snippet, String> {
-    @Query("""
-        select s from Snippet s
-        where s.visibility = com.distributedsnippetservice.snippet.Visibility.PUBLIC
-          and (s.expiresAt is null or s.expiresAt > :now)
-          and (:query = '' or lower(s.title) like lower(concat('%', :query, '%')) escape '!'
-               or lower(s.content) like lower(concat('%', :query, '%')) escape '!'
-               or lower(s.language) like lower(concat('%', :query, '%')) escape '!')
-        """)
+    @Query(value = """
+        select s.* from snippets s
+        where s.visibility = 'PUBLIC'
+          and (s.expires_at is null or s.expires_at > :now)
+          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query))
+        order by s.created_at desc
+        """, countQuery = """
+        select count(*) from snippets s
+        where s.visibility = 'PUBLIC'
+          and (s.expires_at is null or s.expires_at > :now)
+          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query))
+        """, nativeQuery = true)
     Page<Snippet> searchPublic(@Param("query") String query, @Param("now") Instant now, Pageable pageable);
 
-    @Query("""
-        select s from Snippet s
-        where s.owner = :owner
-          and (s.expiresAt is null or s.expiresAt > :now)
-          and (:query = '' or lower(s.title) like lower(concat('%', :query, '%')) escape '!'
-               or lower(s.content) like lower(concat('%', :query, '%')) escape '!'
-               or lower(s.language) like lower(concat('%', :query, '%')) escape '!')
-        """)
-    Page<Snippet> searchOwned(@Param("owner") Account owner, @Param("query") String query,
+    @Query(value = """
+        select s.* from snippets s
+        where s.owner_id = :ownerId
+          and (s.expires_at is null or s.expires_at > :now)
+          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query))
+        order by s.updated_at desc
+        """, countQuery = """
+        select count(*) from snippets s
+        where s.owner_id = :ownerId
+          and (s.expires_at is null or s.expires_at > :now)
+          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query))
+        """, nativeQuery = true)
+    Page<Snippet> searchOwned(@Param("ownerId") Long ownerId, @Param("query") String query,
                               @Param("now") Instant now, Pageable pageable);
 
     Optional<Snippet> findByIdAndOwner(String id, Account owner);
