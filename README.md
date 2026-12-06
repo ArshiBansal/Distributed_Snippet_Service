@@ -1,2 +1,152 @@
-# Distributed_Snippet_Service
-A production-style, distributed snippet-sharing platform with secure authentication, expiration, caching, rate limiting, version history, and object storage.
+# Distributed Snippet Service
+
+A full-stack snippet-sharing application using **Java 21 + Spring Boot**, **PostgreSQL**, **Redis**, and **React + TypeScript**. The repository contains the complete backend and frontend source, dependency manifests, database migration, tests, and local configuration. It does not include Docker or preinstalled dependencies.
+
+## Project status and license
+
+This is a **proprietary, non-open-source project**. No permission to use, copy, modify, or redistribute this project is granted except with separate written authorization from the copyright holder. Repository visibility does not grant a license.
+
+## What it does
+
+- Account registration and login with BCrypt password hashing and 24-hour opaque bearer sessions stored in Redis.
+- Create, view, edit, and delete owned snippets with public, unlisted, or private visibility.
+- Optional password-protected sharing; snippet passwords are BCrypt-hashed and never returned by the API.
+- Expiration choices of 1 hour, 1 day, 7 days, or 30 days; edits can preserve, replace, or clear expiration.
+- Search and pagination for public snippets, plus a separate owner-only listing for all unexpired snippets.
+- Immutable version snapshots on create and every edit; history is owner-only.
+- Raw text endpoint with `text/plain`, `nosniff`, and `no-store` headers.
+- Redis-backed public-search cache (20-second TTL, cleared after writes) and atomic, shared per-IP request limits.
+- React UI for editing, browsing, searching, authentication, visibility, password protection, expiration, raw view, and version history.
+
+## Project layout
+
+```text
+src/main/java/com/distributedsnippetservice/  Spring Boot API and domain code
+src/main/resources/application.yml            Backend configuration
+src/main/resources/db/migration/              PostgreSQL Flyway migrations
+src/test/java/                                Backend unit tests
+frontend/src/                                 React application and client tests
+frontend/package.json                         Frontend dependency manifest
+pom.xml                                       Maven/Spring Boot dependency manifest
+.editorconfig                                 Shared editor formatting defaults
+.java-version                                 JDK version selector (21)
+.nvmrc                                        Node.js version selector (20)
+LICENSE                                       Proprietary rights notice
+```
+
+There is no `requirements.txt`: this project has no Python runtime or Python dependencies. `pom.xml` declares the backend dependencies, and `frontend/package.json` declares the React/TypeScript dependencies. A generated npm lockfile is also absent because npm is unavailable in this environment; the direct frontend dependency versions are pinned in `package.json`.
+
+## Requirements before running
+
+The local environment currently has Java 25 and `javac` available, but does **not** have Maven, Node.js/npm, PostgreSQL, or Redis available on `PATH`. No dependencies, packages, databases, toolchains, or downloads were installed as part of this change, so the app could not be launched or built here.
+
+The version selector files document the intended JDK and Node.js versions; they do not install either runtime or npm. The npm manifest requires Node.js 20+ and npm 9+. `package.json` pins direct frontend dependencies, but without a generated `package-lock.json`, npm may resolve different compatible transitive dependency versions on later installs.
+
+To run it later, provide:
+
+- JDK 21 or later and Maven 3.9+
+- Node.js 20+ and npm
+- PostgreSQL 15+ and Redis 7+
+
+No third-party dependencies are vendored in the repository. Maven and npm resolve the dependencies declared in their manifests when you choose to provision them. The setup commands below are instructions only; they have **not** been run here.
+
+## Local setup
+
+1. Create a PostgreSQL database and user, for example:
+
+   ```sql
+   CREATE USER snippets WITH PASSWORD 'replace-with-a-local-password';
+   CREATE DATABASE snippets OWNER snippets;
+   ```
+
+2. Start PostgreSQL and Redis locally. Set the backend environment variables in the terminal that will run Spring Boot:
+
+   ```powershell
+   $env:DATABASE_URL = "jdbc:postgresql://localhost:5432/snippets"
+   $env:DATABASE_USERNAME = "snippets"
+   $env:DATABASE_PASSWORD = "replace-with-a-local-password"
+   $env:REDIS_HOST = "localhost"
+   $env:REDIS_PORT = "6379"
+   ```
+
+   Flyway applies the SQL migration on backend startup. `DATABASE_PASSWORD` must be supplied; no production credential is hard-coded.
+
+3. From the repository root, start the API:
+
+   ```powershell
+   mvn spring-boot:run
+   ```
+
+   The API listens at `http://localhost:8080`. Its health endpoint is `GET /api/health`.
+
+4. In a second terminal, install the declared frontend dependencies when you are ready to provision them, then run Vite:
+
+   ```powershell
+   Set-Location frontend
+   npm install
+   npm run dev
+   ```
+
+   Open `http://localhost:5173`. Vite proxies `/api` requests to the backend on port 8080. No frontend or backend build commands were run in this environment because the required tools are unavailable.
+
+For alternate endpoints, configure `SERVER_PORT`, `FRONTEND_ORIGIN`, `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `REDIS_HOST`, and `REDIS_PORT`. `FRONTEND_ORIGIN` defaults to the Vite local URL.
+
+## API overview
+
+All API routes are under `/api`. JSON request and response properties use camelCase. Send the session token as `Authorization: Bearer <token>` after registration or login.
+
+| Method and route | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/health` | Public | Health check |
+| `POST /api/auth/register` | Public | Register with `username` and `password` |
+| `POST /api/auth/login` | Public | Authenticate |
+| `POST /api/auth/logout` | Signed in | Revoke the current Redis session |
+| `GET /api/auth/me` | Signed in | Get the current account |
+| `GET /api/snippets?q=&page=1&size=20` | Public | Search listed, public, unexpired snippets |
+| `GET /api/snippets/mine?q=&page=1&size=20` | Signed in | List the current user's unexpired snippets |
+| `POST /api/snippets` | Signed in | Create a snippet |
+| `GET /api/snippets/{id}` | Public or owner | View a snippet; send `X-Snippet-Password` if protected |
+| `GET /api/snippets/{id}/raw` | Public or owner | Get plain text, with the same visibility/password rules |
+| `PUT /api/snippets/{id}` | Owner | Update snippet and append a version |
+| `DELETE /api/snippets/{id}` | Owner | Delete snippet and its version history |
+| `GET /api/snippets/{id}/versions` | Owner | Read immutable version snapshots |
+
+Snippet create/update JSON:
+
+```json
+{
+  "title": "Useful example",
+  "content": "const answer = 42;",
+  "language": "javascript",
+  "visibility": "PUBLIC",
+  "password": null,
+  "expiresIn": null,
+  "keepExpiration": false,
+  "clearPassword": false
+}
+```
+
+`visibility` accepts `PUBLIC`, `UNLISTED`, or `PRIVATE`. Content is limited to 100,000 UTF-8 bytes; title is 1–120 characters and language is a 1–32 character identifier. Account passwords are 10–72 UTF-8 bytes; snippet passwords are 4–72 UTF-8 bytes. `expiresIn` accepts `3600`, `86400`, `604800`, or `2592000` seconds. On update, set `keepExpiration: true` to preserve the existing expiration; otherwise a null `expiresIn` clears it. Set `clearPassword: true` to remove the current snippet password; omit `password` to keep it. API errors have the shape `{"error":"..."}`.
+
+## Security and operational limits
+
+- Sessions live in Redis with a 24-hour expiry and are revoked on logout. Account and snippet passwords use BCrypt; no plaintext password is stored.
+- Authenticated access is enforced by Spring Security. Private snippets and owner-only endpoints return not-found for non-owners to avoid confirming private IDs.
+- Snippet bodies are rendered as text in React and served as `text/plain` from the raw endpoint; pasted markup is never inserted as HTML.
+- Redis implements a 60-second per-IP limit (12 auth requests, 30 writes, and 180 reads) and a shared short-lived search cache. Rate-limit identity uses the direct remote address; if deployed behind a proxy, configure trusted proxy handling before relying on IP-based limits.
+- PostgreSQL is the durable store; Redis stores sessions, the short-lived cache, and rate-limit counters. There is no object storage, Redis failover setup, full-text search index, account recovery, TLS termination, or deployment automation in this MVP.
+- Expired snippets are filtered out of reads and search; this MVP does not automatically purge their database rows.
+- Local application defaults are not a production deployment recipe. Use HTTPS, managed database/Redis credentials, network controls, backups, monitoring, and an appropriately configured proxy/server before exposing it publicly. The project does not claim production readiness or horizontal-scaling guarantees.
+
+## Tests
+
+Run these after the required dependencies are available:
+
+```powershell
+mvn test
+Set-Location frontend
+npm test
+npm run build
+```
+
+The Java tests cover snippet creation/versioning and input bounds. The frontend tests cover draft validation and UTF-8 content/password size limits.
