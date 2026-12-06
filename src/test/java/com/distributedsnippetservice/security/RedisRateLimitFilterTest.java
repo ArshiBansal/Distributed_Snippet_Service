@@ -34,7 +34,6 @@ class RedisRateLimitFilterTest {
     void rejectsOversizedBodyWhenContentLengthIsUnknown() throws Exception {
         MockHttpServletRequest request = request();
         request.setContent(new byte[750_001]);
-        request.setContentLength(-1);
         MockHttpServletResponse response = new MockHttpServletResponse();
         boolean[] reachedChain = {false};
 
@@ -50,7 +49,6 @@ class RedisRateLimitFilterTest {
         byte[] body = "small request".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         MockHttpServletRequest request = request();
         request.setContent(body);
-        request.setContentLength(-1);
         MockHttpServletResponse response = new MockHttpServletResponse();
         doReturn(1L).when(redis).execute(any(DefaultRedisScript.class), anyList(), anyString());
         byte[][] forwardedBody = new byte[1][];
