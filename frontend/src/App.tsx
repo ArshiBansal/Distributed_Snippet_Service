@@ -46,19 +46,23 @@ function App() {
   const [historyVersion, setHistoryVersion] = useState<SnippetVersion | null>(null);
   const [copyMessage, setCopyMessage] = useState("");
   const sharedLinkHandled = useRef(false);
+  const latestListRequest = useRef(0);
 
   const loadSnippets = useCallback(async () => {
+    const requestId = ++latestListRequest.current;
     setLoading(true);
     try {
       const result = await api.list(scope, query, page);
+      if (requestId !== latestListRequest.current) return;
       setItems(result.items);
       setTotal(result.total);
     } catch (error) {
+      if (requestId !== latestListRequest.current) return;
       setItems([]);
       setTotal(0);
       setFormMessage(error instanceof Error ? error.message : "Could not load snippets.");
     } finally {
-      setLoading(false);
+      if (requestId === latestListRequest.current) setLoading(false);
     }
   }, [scope, query, page]);
 
@@ -89,6 +93,7 @@ function App() {
 
   useEffect(() => {
     void loadSnippets();
+    return () => { latestListRequest.current += 1; };
   }, [loadSnippets]);
 
   const pageCount = useMemo(() => Math.max(1, Math.ceil(total / 10)), [total]);
