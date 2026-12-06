@@ -1,6 +1,6 @@
 # Distributed Snippet Service
 
-A full-stack snippet-sharing application using **Java 21 + Spring Boot**, **PostgreSQL**, **Redis**, and **React + TypeScript**. The repository contains the complete backend and frontend source, dependency manifests, database migration, tests, and local configuration. It does not include Docker or preinstalled dependencies.
+A full-stack snippet-sharing application using **Java 21 + Spring Boot**, **PostgreSQL**, **Redis**, and **React + TypeScript**. The repository contains the complete backend and frontend source, database migrations, tests, and local configuration. Docker Compose can run the API, PostgreSQL, and Redis together; the React development server remains a local Node.js process.
 
 ## Project status and license
 
@@ -16,6 +16,8 @@ This is a **proprietary, non-open-source project**. No permission to use, copy, 
 - Immutable version snapshots on create and every edit; history is owner-only.
 - Raw text endpoint with `text/plain`, `nosniff`, and `no-store` headers.
 - Redis-backed public-search cache (20-second TTL, cleared after writes) and atomic, shared per-IP request limits.
+- PostgreSQL full-text search for public and owner snippet lists, backed by a generated search vector and GIN index.
+- Actuator health/readiness endpoints (readiness checks PostgreSQL and Redis) and Prometheus metrics for operations.
 - React UI for editing, browsing, searching, authentication, visibility, password protection, expiration, raw view, and version history.
 
 ## Project layout
@@ -27,6 +29,8 @@ src/main/resources/db/migration/              PostgreSQL Flyway migrations
 src/test/java/                                Backend unit tests
 frontend/src/                                 React application and client tests
 frontend/package.json                         Frontend dependency manifest
+compose.yaml                                  Local API, PostgreSQL, and Redis services
+Dockerfile                                    API container build
 pom.xml                                       Maven/Spring Boot dependency manifest
 .editorconfig                                 Shared editor formatting defaults
 .java-version                                 JDK version selector (21)
@@ -34,11 +38,13 @@ pom.xml                                       Maven/Spring Boot dependency manif
 LICENSE                                       Proprietary rights notice
 ```
 
-There is no `requirements.txt`: this project has no Python runtime or Python dependencies. `pom.xml` declares the backend dependencies, and `frontend/package.json` declares the React/TypeScript dependencies. A generated npm lockfile is also absent because npm is unavailable in this environment; the direct frontend dependency versions are pinned in `package.json`.
+For a guided explanation of the technologies, request flow, and key files, see [STACK_GUIDE.md](STACK_GUIDE.md).
+
+There is no `requirements.txt`: this project has no Python runtime or Python dependencies. `pom.xml` declares the backend dependencies, and `frontend/package.json` pins the direct React/TypeScript dependency versions. A generated npm lockfile is not included: npm was unavailable in this environment, and no lockfile was fabricated. The CI frontend job currently resolves dependencies with `npm install`; commit a lockfile generated with npm and switch that step to `npm ci` to make transitive dependency resolution reproducible.
 
 ## Requirements before running
 
-The local environment currently has Java 25 and `javac` available, but does **not** have Maven, Node.js/npm, PostgreSQL, or Redis available on `PATH`. No dependencies, packages, databases, toolchains, or downloads were installed as part of this change, so the app could not be launched or built here.
+The local environment currently has Java 25 and `javac` available, but does **not** have Maven, Node.js/npm, Docker, PostgreSQL, or Redis available on `PATH`. No dependencies, packages, databases, toolchains, or downloads were installed as part of this change, so the app could not be launched or built here.
 
 The version selector files document the intended JDK and Node.js versions; they do not install either runtime or npm. The npm manifest requires Node.js 20+ and npm 9+. `package.json` pins direct frontend dependencies, but without a generated `package-lock.json`, npm may resolve different compatible transitive dependency versions on later installs.
 
@@ -51,6 +57,18 @@ To run it later, provide:
 No third-party dependencies are vendored in the repository. Maven and npm resolve the dependencies declared in their manifests when you choose to provision them. The setup commands below are instructions only; they have **not** been run here.
 
 ## Local setup
+
+### Docker Compose
+
+With Docker Engine and the Compose plugin already available, run the API and its backing services from the repository root:
+
+```powershell
+docker compose up --build
+```
+
+The API is available at `http://localhost:8080`; PostgreSQL and Redis are also published on their usual local ports. The Compose password default is only for local development. Set `DATABASE_PASSWORD` in the environment or a local `.env` file before using non-local environments. Start the frontend separately using the steps below.
+
+### Running services without Compose
 
 1. Create a PostgreSQL database and user, for example:
 
@@ -98,6 +116,9 @@ All API routes are under `/api`. JSON request and response properties use camelC
 | Method and route | Access | Purpose |
 | --- | --- | --- |
 | `GET /api/health` | Public | Health check |
+| `GET /actuator/health` | Public | Dependency-aware health status |
+| `GET /actuator/health/readiness` | Public | Readiness probe |
+| `GET /actuator/prometheus` | Signed in | Prometheus metrics |
 | `POST /api/auth/register` | Public | Register with `username` and `password` |
 | `POST /api/auth/login` | Public | Authenticate |
 | `POST /api/auth/logout` | Signed in | Revoke the current Redis session |
@@ -133,8 +154,9 @@ Snippet create/update JSON:
 - Sessions live in Redis with a 24-hour expiry and are revoked on logout. Account and snippet passwords use BCrypt; no plaintext password is stored.
 - Authenticated access is enforced by Spring Security. Private snippets and owner-only endpoints return not-found for non-owners to avoid confirming private IDs.
 - Snippet bodies are rendered as text in React and served as `text/plain` from the raw endpoint; pasted markup is never inserted as HTML.
-- Redis implements a 60-second per-IP limit (12 auth requests, 30 writes, and 180 reads) and a shared short-lived search cache. Rate-limit identity uses the direct remote address; if deployed behind a proxy, configure trusted proxy handling before relying on IP-based limits.
-- PostgreSQL is the durable store; Redis stores sessions, the short-lived cache, and rate-limit counters. There is no object storage, Redis failover setup, full-text search index, account recovery, TLS termination, or deployment automation in this MVP.
+- Redis implements a 60-second per-IP limit (12 auth requests, 30 writes, and 180 reads) and a shared short-lived search cache. Tomcat honors forwarded client IP headers only when the immediate peer matches `TRUSTED_PROXY_REGEX`; the default trusts loopback only. Set this to a narrowly scoped Java regular expression matching only your proxy addresses, block direct public access to the API when behind a proxy, and ensure the proxy overwrites client-supplied forwarding headers. Never use a pattern that trusts arbitrary peers.
+- PostgreSQL is the durable store; Redis stores sessions, the short-lived cache, and rate-limit counters. Search uses PostgreSQL's `simple` text-search configuration with a stored generated vector and GIN index; Flyway's V2 migration computes vectors for existing rows. Prometheus metrics are authenticated by the application and should be scraped only on a trusted network.
+- Back up PostgreSQL regularly and keep backups outside the database host. For a Compose deployment, create a custom-format dump with `cmd.exe /c "docker compose exec -T postgres pg_dump -U snippets -d snippets --format=custom > snippets.dump"`; restore to an empty database with `cmd.exe /c "docker compose exec -T postgres pg_restore -U snippets -d snippets --clean --if-exists < snippets.dump"`. Test restores periodically. This is guidance, not an automated backup or a guarantee of production readiness.
 - Expired snippets are filtered out of reads and search; this MVP does not automatically purge their database rows.
 - Local application defaults are not a production deployment recipe. Use HTTPS, managed database/Redis credentials, network controls, backups, monitoring, and an appropriately configured proxy/server before exposing it publicly. The project does not claim production readiness or horizontal-scaling guarantees.
 
@@ -149,4 +171,4 @@ npm test
 npm run build
 ```
 
-The Java tests cover snippet creation/versioning and input bounds. The frontend tests cover draft validation and UTF-8 content/password size limits.
+The Java tests cover snippet creation/versioning, full-text query normalization, and input bounds. The frontend tests cover draft validation and UTF-8 content/password size limits. GitHub Actions runs backend verification and frontend tests/builds on pushes to `main` and feature branches and on pull requests.

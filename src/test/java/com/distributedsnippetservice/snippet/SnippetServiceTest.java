@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -93,18 +94,18 @@ class SnippetServiceTest {
     }
 
     @Test
-    void searchEscapesLikeWildcardsForPublicAndOwnedListings() {
+    void searchTrimsTheQueryForPublicAndOwnedFullTextSearch() {
         Account owner = new Account("owner", "encoded");
+        ReflectionTestUtils.setField(owner, "id", 1L);
         when(snippets.searchPublic(anyString(), any(Instant.class), any(Pageable.class))).thenReturn(Page.empty());
-        when(snippets.searchOwned(any(Account.class), anyString(), any(Instant.class), any(Pageable.class)))
+        when(snippets.searchOwned(anyLong(), anyString(), any(Instant.class), any(Pageable.class)))
                 .thenReturn(Page.empty());
 
         service.searchPublic("  50%_off!  ", 1, 10);
         service.searchOwned(owner, "  50%_off!  ", 1, 10);
 
-        verify(snippets).searchPublic(eq("50!%!_off!!"), any(Instant.class), any(Pageable.class));
-        verify(snippets).searchOwned(
-                eq(owner), eq("50!%!_off!!"), any(Instant.class), any(Pageable.class));
+        verify(snippets).searchPublic(eq("50%_off!"), any(Instant.class), any(Pageable.class));
+        verify(snippets).searchOwned(eq(1L), eq("50%_off!"), any(Instant.class), any(Pageable.class));
     }
 
     @Test

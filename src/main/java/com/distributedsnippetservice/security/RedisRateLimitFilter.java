@@ -67,7 +67,7 @@ public class RedisRateLimitFilter extends OncePerRequestFilter {
             throw new ServletException("Rate limit service did not return a counter value.");
         }
         if (count > limit) {
-            response.setStatus(HttpServletResponse.SC_TOO_MANY_REQUESTS);
+            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             response.setHeader("Retry-After", Long.toString(window.toSeconds()));
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
             response.setCharacterEncoding("UTF-8");
