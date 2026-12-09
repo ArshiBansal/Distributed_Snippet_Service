@@ -40,13 +40,13 @@ LICENSE                                       Proprietary rights notice
 
 For a guided explanation of the technologies, request flow, and key files, see [STACK_GUIDE.md](STACK_GUIDE.md).
 
-There is no `requirements.txt`: this project has no Python runtime or Python dependencies. `pom.xml` declares the backend dependencies, and `frontend/package.json` pins the direct React/TypeScript dependency versions. A generated npm lockfile is not included: npm was unavailable in this environment, and no lockfile was fabricated. The CI frontend job currently resolves dependencies with `npm install`; commit a lockfile generated with npm and switch that step to `npm ci` to make transitive dependency resolution reproducible.
+There is no `requirements.txt`: this project has no Python runtime or Python dependencies. `pom.xml` declares the backend dependencies, and `frontend/package.json` with the committed `frontend/package-lock.json` pins the frontend dependency tree. The CI frontend job uses `npm ci` to install the locked versions reproducibly.
 
 ## Requirements before running
 
 The local environment currently has Java 25 and `javac` available, but does **not** have Maven, Node.js/npm, Docker, PostgreSQL, or Redis available on `PATH`. No dependencies, packages, databases, toolchains, or downloads were installed as part of this change, so the app could not be launched or built here.
 
-The version selector files document the intended JDK and Node.js versions; they do not install either runtime or npm. The npm manifest requires Node.js 20+ and npm 9+. `package.json` pins direct frontend dependencies, but without a generated `package-lock.json`, npm may resolve different compatible transitive dependency versions on later installs.
+The version selector files document the intended JDK and Node.js versions; they do not install either runtime or npm. The npm manifest requires Node.js 20+ and npm 9+. The committed `frontend/package-lock.json` records the frontend's transitive dependency versions for reproducible installs with `npm ci`.
 
 To run it later, provide:
 
@@ -101,7 +101,7 @@ The API is available at `http://localhost:8080`; PostgreSQL and Redis are also p
 
    ```powershell
    Set-Location frontend
-   npm install
+   npm ci
    npm run dev
    ```
 

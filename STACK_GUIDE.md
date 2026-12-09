@@ -60,7 +60,7 @@ The commands below assume the required tools are already installed. They do not 
 - To run the frontend separately, use the scripts declared in `frontend/package.json`; Vite serves it on `http://localhost:5173`.
 - `mvn test` runs backend tests. From `frontend`, `npm test` runs frontend tests and `npm run build` type-checks and builds the UI.
 
-The frontend does not currently have a checked-in `package-lock.json`. Direct dependency versions are pinned in `frontend/package.json`, but transitive versions may vary. A lockfile should be generated with npm and committed before changing CI from `npm install` to `npm ci`.
+The frontend's `package-lock.json` is checked in alongside `package.json`, locking direct and transitive dependency versions. CI installs them reproducibly with `npm ci`.
 
 ## Operational and security notes
 
