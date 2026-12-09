@@ -3,6 +3,8 @@ import type { FormEvent } from "react";
 import { ApiError, api, getToken, isInvalidSessionError, saveToken } from "./api";
 import { pageAfterDeletingItem } from "./pagination";
 import { validateDraft } from "./validation";
+import { DiffView } from "./DiffView";
+import { SyntaxCode } from "./SyntaxCode";
 import type { Account, Snippet, SnippetDraft, SnippetSummary, SnippetVersion, Visibility } from "./types";
 
 const blankDraft = (): SnippetDraft => ({
@@ -13,10 +15,20 @@ const blankDraft = (): SnippetDraft => ({
   password: "",
   expiresIn: "",
   clearPassword: false,
+  tags: "",
 });
 
 function prettyDate(date: string): string {
   return new Date(date).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function expirationStatus(expiresAt: string): string {
+  const remaining = new Date(expiresAt).getTime() - Date.now();
+  if (remaining <= 0) return "Expired";
+  const hours = Math.ceil(remaining / 3_600_000);
+  if (hours < 24) return `Expires in ${hours}h`;
+  const days = Math.ceil(hours / 24);
+  return `Expires in ${days}d`;
 }
 
 function App() {
@@ -25,7 +37,7 @@ function App() {
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [authMessage, setAuthMessage] = useState("");
   const [sessionMessage, setSessionMessage] = useState("");
-  const [scope, setScope] = useState<"public" | "mine">("public");
+  const [scope, setScope] = useState<"public" | "mine" | "favorites">("public");
   const [query, setQuery] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [page, setPage] = useState(1);
@@ -44,6 +56,9 @@ function App() {
   const [history, setHistory] = useState<SnippetVersion[] | null>(null);
   const [historyMessage, setHistoryMessage] = useState("");
   const [historyVersion, setHistoryVersion] = useState<SnippetVersion | null>(null);
+  const [compareVersion, setCompareVersion] = useState<SnippetVersion | null>(null);
+  const [conflictLatest, setConflictLatest] = useState<Snippet | null>(null);
+  const [favoriteMessage, setFavoriteMessage] = useState("");
   const [copyMessage, setCopyMessage] = useState("");
   const sharedLinkHandled = useRef(false);
   const latestListRequest = useRef(0);
@@ -145,6 +160,7 @@ function App() {
     setDraft(blankDraft());
     setEditingId(null);
     setEditingHadPassword(false);
+    setConflictLatest(null);
     setFormMessage("");
   }
 
@@ -158,6 +174,9 @@ function App() {
       setPasswordMessage("");
       setHistory(null);
       setHistoryVersion(null);
+      setCompareVersion(null);
+      setConflictLatest(null);
+      setFavoriteMessage("");
       setCopyMessage("");
     } catch (error) {
       if (error instanceof ApiError && error.status === 401 && error.message.includes("snippet password")) {
@@ -200,7 +219,16 @@ function App() {
       setSearchInput("");
       setSelected(saved);
     } catch (saveError) {
-      setFormMessage(saveError instanceof Error ? saveError.message : "Unable to save snippet.");
+      if (saveError instanceof ApiError && saveError.status === 409 && editingId) {
+        setFormMessage("Another update landed while you were editing. Compare the latest version with your draft before choosing how to continue.");
+        try {
+          setConflictLatest(await api.get(editingId));
+        } catch (reloadError) {
+          setFormMessage(`The snippet changed concurrently, but the latest version could not be loaded: ${reloadError instanceof Error ? reloadError.message : "request failed"}`);
+        }
+      } else {
+        setFormMessage(saveError instanceof Error ? saveError.message : "Unable to save snippet.");
+      }
     }
   }
 
@@ -213,9 +241,11 @@ function App() {
       password: "",
       expiresIn: "keep",
       clearPassword: false,
+      tags: snippet.tags.join(", "),
     });
     setEditingId(snippet.id);
     setEditingHadPassword(snippet.hasPassword);
+    setConflictLatest(null);
     setSelected(null);
     setFormMessage("");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -246,8 +276,76 @@ function App() {
     setHistoryMessage("");
     try {
       setHistory(await api.history(selected.id));
+      setCompareVersion(null);
     } catch (error) {
       setHistoryMessage(error instanceof Error ? error.message : "Unable to load version history.");
+    }
+  }
+
+  async function restoreVersion(version: SnippetVersion) {
+    if (!selected || !window.confirm(`Restore version ${version.version}? This creates a new version and keeps the current sharing settings.`)) return;
+    try {
+      const restored = await api.restore(selected.id, version.version);
+      setSelected(restored);
+      setHistoryVersion(null);
+      setCompareVersion(null);
+      await loadHistory();
+      await loadSnippets();
+    } catch (error) {
+      setHistoryMessage(error instanceof Error ? error.message : "Unable to restore this version.");
+    }
+  }
+
+  async function toggleFavorite() {
+    if (!selected) return;
+    setFavoriteMessage("");
+    try {
+      const result = selected.isFavorite
+        ? await api.unfavorite(selected.id)
+        : await api.favorite(selected.id, viewPassword || undefined);
+      setSelected({ ...selected, isFavorite: result.favorite });
+      if (scope === "favorites" && !result.favorite) await loadSnippets();
+    } catch (error) {
+      setFavoriteMessage(error instanceof Error ? error.message : "Unable to update favorites.");
+    }
+  }
+
+  async function revokeSharedLink() {
+    if (!selected?.isOwner || selected.visibility === "PRIVATE") return;
+    if (!window.confirm("Make this snippet private? Anyone using its shared link will lose access.")) return;
+    try {
+      const updated = await api.save(selected.id, {
+        title: selected.title,
+        content: selected.content,
+        language: selected.language,
+        visibility: "PRIVATE",
+        password: "",
+        expiresIn: "keep",
+        clearPassword: false,
+        tags: selected.tags.join(", "),
+      });
+      setSelected({ ...updated, isFavorite: selected.isFavorite });
+      setCopyMessage("Shared access was revoked. The old link is now private.");
+      await loadSnippets();
+    } catch (error) {
+      setFavoriteMessage(error instanceof Error ? error.message : "Unable to revoke shared access.");
+    }
+  }
+
+  async function rotateSharedLink() {
+    if (!selected?.isOwner || selected.visibility === "PRIVATE") return;
+    if (!window.confirm("Rotate this link? The current URL will stop working for everyone.")) return;
+    try {
+      const rotated = await api.rotateLink(selected.id);
+      setSelected(rotated);
+      window.history.replaceState(null, "", `/?snippet=${encodeURIComponent(rotated.id)}`);
+      setHistory(null);
+      setHistoryVersion(null);
+      setCompareVersion(null);
+      setCopyMessage("Link rotated. The old URL no longer works; copy the new link to share it.");
+      await loadSnippets();
+    } catch (error) {
+      setFavoriteMessage(error instanceof Error ? error.message : "Unable to rotate the shared link.");
     }
   }
 
@@ -328,6 +426,9 @@ function App() {
                   onChange={(event) => updateDraft("language", event.target.value)} />
                 <span className="editor-hint">Plain text is always safe to share</span>
               </div>
+              <label className="field-label" htmlFor="snippet-tags">Tags <span>comma-separated, up to 12</span></label>
+              <input id="snippet-tags" maxLength={320} value={draft.tags} placeholder="e.g. backend, utilities"
+                onChange={(event) => updateDraft("tags", event.target.value)} />
               <div className="code-wrap">
                 <div className="line-count" aria-hidden="true">
                   {Array.from({ length: Math.max(1, draft.content.split("\n").length) }, (_, index) => index + 1).join("\n")}
@@ -375,16 +476,33 @@ function App() {
                 </div>
               </div>
               {formMessage && <p className="notice" role="status">{formMessage}</p>}
+              {conflictLatest && <section className="conflict-panel" aria-label="Concurrent edit conflict">
+                <h3>Review the other update</h3>
+                <p className="view-info">Latest is version {conflictLatest.version}. Your unsaved content is still preserved above.</p>
+                <DiffView before={conflictLatest.content} after={draft.content}
+                  beforeLabel={`Latest · v${conflictLatest.version}`} afterLabel="Your draft" />
+                <div className="button-row">
+                  <button className="button button-quiet" type="button" onClick={() => editSnippet(conflictLatest)}>
+                    Load latest and discard my draft
+                  </button>
+                  <button className="button button-primary" type="submit">Save my draft as a new version</button>
+                </div>
+              </section>}
             </form>
           </section>
 
           <aside className="side-column">
             <section className="panel library-panel">
               <div className="library-heading">
-                <div><p className="eyebrow">THE LIBRARY</p><h2>{scope === "mine" ? "My snippets" : "Public snippets"}</h2></div>
-                {account && <button className="text-button" onClick={() => { setScope(scope === "mine" ? "public" : "mine"); setPage(1); }}>
-                  {scope === "mine" ? "Public snippets" : "My snippets"}
-                </button>}
+                <div><p className="eyebrow">THE LIBRARY</p><h2>
+                  {scope === "mine" ? "My snippets" : scope === "favorites" ? "Favorites" : "Public snippets"}
+                </h2></div>
+                {account && <div className="library-scopes">
+                  <button className="text-button" onClick={() => { setScope(scope === "mine" ? "public" : "mine"); setPage(1); }}>
+                    {scope === "mine" ? "Public" : "Mine"}
+                  </button>
+                  <button className="text-button" onClick={() => { setScope("favorites"); setPage(1); }}>Favorites</button>
+                </div>}
               </div>
               <form className="search-form" onSubmit={search}>
                 <label className="sr-only" htmlFor="search-query">Search snippets</label>
@@ -395,12 +513,18 @@ function App() {
               <div className="snippet-list" aria-live="polite">
                 {loading ? <p className="empty-state">Loading snippets…</p>
                   : items.length === 0 ? <p className="empty-state">
-                    {scope === "mine" ? "You have not saved any snippets yet." : "No public snippets yet. Your first one could be here."}
+                    {scope === "mine" ? "You have not saved any snippets yet."
+                      : scope === "favorites" ? "Save snippets with the star button and they will appear here."
+                        : "No public snippets yet. Your first one could be here."}
                   </p>
                     : items.map((snippet) => (
                       <button className="snippet-card" key={snippet.id} onClick={() => void openSnippet(snippet.id)}>
                         <span><span className="snippet-name">{snippet.title}</span>
-                          <span className="snippet-sub">v{snippet.version} · {prettyDate(snippet.createdAt)}</span></span>
+                          <span className="snippet-sub">v{snippet.version} · {prettyDate(snippet.createdAt)}</span>
+                          {snippet.tags.length > 0 && <span className="snippet-tag-list">
+                            {snippet.tags.slice(0, 3).map((tag) => <span className="snippet-tag" key={tag}>{tag}</span>)}
+                          </span>}
+                        </span>
                         <span className="snippet-tags">
                           {snippet.visibility !== "PUBLIC" && <span className={`visibility-tag ${snippet.visibility.toLowerCase()}`}>{snippet.visibility.toLowerCase()}</span>}
                           {snippet.hasPassword && <span className="password-tag" title="Password protected">⌑</span>}
@@ -437,7 +561,8 @@ function App() {
               <label className="field-label" htmlFor="account-password">Password</label>
               <input id="account-password" name="password" type="password"
                 autoComplete={authMode === "register" ? "new-password" : "current-password"}
-                minLength={10} maxLength={72} required />
+                maxLength={72} required />
+              {authMode === "register" && <span className="field-hint">Use 10–72 UTF-8 bytes.</span>}
               {authMessage && <p className="notice" role="alert">{authMessage}</p>}
               <button className="button button-primary auth-submit" type="submit">
                 {authMode === "login" ? "Sign in" : "Create account"} <span>↗</span>
@@ -476,30 +601,59 @@ function App() {
             <button className="dialog-close" aria-label="Close" onClick={() => setSelected(null)}>×</button>
             <p className="eyebrow">{selected.language.toUpperCase()} · {selected.visibility.toLowerCase()}</p>
             <h2 id="view-title">{historyVersion ? `${historyVersion.title} · version ${historyVersion.version}` : selected.title}</h2>
+            {selected.tags.length > 0 && <div className="snippet-tag-list view-tag-list">
+              {selected.tags.map((tag) => <span className="snippet-tag" key={tag}>{tag}</span>)}
+            </div>}
             <div className="view-tools">
               <span className="view-info">Version {selected.version} · Updated {new Date(selected.updatedAt).toLocaleString()}
-                {selected.expiresAt && ` · Expires ${new Date(selected.expiresAt).toLocaleString()}`}
+                {selected.expiresAt && ` · ${expirationStatus(selected.expiresAt)} (${new Date(selected.expiresAt).toLocaleString()})`}
               </span>
               <div className="button-row">
                 {selected.visibility !== "PRIVATE" && (
                   <button className="button button-small button-quiet" onClick={() => void copySnippetLink()}>Copy link</button>
                 )}
+                {account && <button className="button button-small button-quiet" onClick={() => void toggleFavorite()}>
+                  {selected.isFavorite ? "★ Saved" : "☆ Save"}
+                </button>}
                 {selected.isOwner && <button className="button button-small button-quiet" onClick={() => void loadHistory()}>History</button>}
                 <button className="button button-small button-quiet" onClick={() => void openRaw()}>Raw</button>
                 {selected.isOwner && <>
-                  <button className="button button-small button-quiet" onClick={() => editSnippet(selected)}>Edit</button>
+                  <button className="button button-small button-quiet" onClick={() => editSnippet(selected)}>Manage access</button>
+                  {selected.visibility !== "PRIVATE" && <button className="button button-small button-danger" onClick={() => void revokeSharedLink()}>
+                    Revoke link
+                  </button>}
+                  {selected.visibility !== "PRIVATE" && <button className="button button-small button-quiet" onClick={() => void rotateSharedLink()}>
+                    Rotate link
+                  </button>}
+                  {selected.hasPassword && <button className="button button-small button-quiet" onClick={() => {
+                    editSnippet(selected);
+                    window.setTimeout(() => document.getElementById("snippet-password")?.focus(), 0);
+                  }}>Rotate password</button>}
                   <button className="button button-small button-danger" onClick={() => void deleteSnippet()}>Delete</button>
                 </>}
               </div>
             </div>
-            <pre className="view-code"><code>{historyVersion ? historyVersion.content : selected.content}</code></pre>
+            <pre className="view-code"><SyntaxCode
+              code={historyVersion ? historyVersion.content : selected.content}
+              language={historyVersion ? historyVersion.language : selected.language} /></pre>
             {copyMessage && <p className="copy-message" role="status">{copyMessage}</p>}
+            {favoriteMessage && <p className="notice" role="alert">{favoriteMessage}</p>}
             {historyMessage && <p className="notice" role="alert">{historyMessage}</p>}
+            {compareVersion && <DiffView before={selected.content} after={compareVersion.content}
+              beforeLabel={`Current · v${selected.version}`}
+              afterLabel={`Version ${compareVersion.version}`} />}
             {history && <div className="versions-panel">
+              <h3>Version history</h3>
               {history.map((version) => (
-                <button className="version-entry" key={version.version} onClick={() => setHistoryVersion(version)}>
-                  <span>Version {version.version} · {new Date(version.createdAt).toLocaleString()}</span><span>View</span>
-                </button>
+                <div className="version-entry" key={version.version}>
+                  <span>Version {version.version} · {new Date(version.createdAt).toLocaleString()}</span>
+                  <span className="button-row">
+                    <button className="text-button" onClick={() => { setHistoryVersion(version); setCompareVersion(null); }}>View</button>
+                    <button className="text-button" onClick={() => setCompareVersion(version)}>Compare</button>
+                    {selected.isOwner && version.version !== selected.version && <button className="text-button"
+                      onClick={() => void restoreVersion(version)}>Restore</button>}
+                  </span>
+                </div>
               ))}
             </div>}
           </section>

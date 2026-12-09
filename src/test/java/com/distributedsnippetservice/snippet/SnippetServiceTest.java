@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.when;
 class SnippetServiceTest {
     private SnippetRepository snippets;
     private SnippetVersionRepository versions;
+    private SnippetFavoriteRepository favorites;
     private PasswordEncoder passwordEncoder;
     private SnippetService service;
 
@@ -36,8 +38,9 @@ class SnippetServiceTest {
     void setUp() {
         snippets = mock(SnippetRepository.class);
         versions = mock(SnippetVersionRepository.class);
+        favorites = mock(SnippetFavoriteRepository.class);
         passwordEncoder = mock(PasswordEncoder.class);
-        service = new SnippetService(snippets, versions, passwordEncoder);
+        service = new SnippetService(snippets, versions, favorites, passwordEncoder);
     }
 
     @Test
@@ -60,6 +63,7 @@ class SnippetServiceTest {
                 "0123456789abcdef0123456789abcdef", owner, "title", "first",
                 "plaintext", Visibility.PUBLIC, "$2a$hash", java.time.Instant.now().plusSeconds(3600),
                 java.time.Instant.now());
+        existing.replaceTags(java.util.Set.of("existing-tag"));
         when(snippets.findByIdAndOwner(existing.getId(), owner)).thenReturn(Optional.of(existing));
         when(passwordEncoder.encode("replacement")).thenReturn("$2a$new-hash");
 
@@ -69,6 +73,7 @@ class SnippetServiceTest {
         assertEquals(2, updated.version());
         assertEquals(existing.getExpiresAt(), updated.expiresAt());
         assertEquals("$2a$hash", existing.getPasswordHash());
+        assertEquals(java.util.Set.of("existing-tag"), existing.getTags());
         verify(versions).save(any(SnippetVersion.class));
     }
 
@@ -125,7 +130,7 @@ class SnippetServiceTest {
         when(passwordEncoder.encode("éé")).thenReturn("encoded-password");
         SnippetRequest request = new SnippetRequest(
                 "Test snippet", "content", "plaintext", "public", "éé",
-                null, false, false);
+                null, false, false, null);
 
         SnippetView created = service.create(owner, request);
 
@@ -137,7 +142,7 @@ class SnippetServiceTest {
     void rejectsSnippetPasswordOverMaximumUtf8ByteLength() {
         SnippetRequest request = new SnippetRequest(
                 "Test snippet", "content", "plaintext", "public", "é".repeat(37),
-                null, false, false);
+                null, false, false, null);
 
         ApiException error = assertThrows(ApiException.class, () ->
                 service.create(new Account("owner", "encoded"), request));
@@ -152,12 +157,89 @@ class SnippetServiceTest {
     }
 
     @Test
+    void normalizesTagsOnCreation() {
+        when(snippets.save(any(Snippet.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        SnippetRequest tagged = new SnippetRequest(
+                "Test snippet", "content", "plaintext", "public", null,
+                null, false, false, java.util.List.of(" Java ", "backend", "JAVA"));
+
+        SnippetView created = service.create(new Account("owner", "encoded"), tagged);
+
+        assertEquals(java.util.List.of("backend", "java"), created.tags());
+    }
+
+    @Test
+    void restoringAnOlderVersionCreatesANewCurrentVersion() {
+        Account owner = new Account("owner", "encoded");
+        String id = "0123456789abcdef0123456789abcdef";
+        Snippet existing = new Snippet(
+                id, owner, "title", "latest", "java", Visibility.PUBLIC, null, null, Instant.now());
+        SnippetVersion oldVersion = new SnippetVersion(
+                existing, 1, "older title", "older content", "kotlin", Visibility.UNLISTED, Instant.now());
+        when(snippets.findByIdAndOwner(id, owner)).thenReturn(Optional.of(existing));
+        when(versions.findBySnippet_IdAndVersionNumber(id, 1)).thenReturn(Optional.of(oldVersion));
+
+        SnippetView restored = service.restoreVersion(id, owner, 1);
+
+        assertEquals(2, restored.version());
+        assertEquals("older content", restored.content());
+        assertEquals("older title", restored.title());
+        assertEquals(Visibility.PUBLIC, restored.visibility());
+        verify(versions).save(any(SnippetVersion.class));
+    }
+
+    @Test
+    void rotatingALinkReplacesTheIdAndMovesFavorites() {
+        Account owner = new Account("owner", "encoded");
+        String id = "0123456789abcdef0123456789abcdef";
+        Snippet existing = new Snippet(
+                id, owner, "title", "content", "java", Visibility.UNLISTED, null, null, Instant.now());
+        when(snippets.findByIdAndOwner(id, owner)).thenReturn(Optional.of(existing));
+        when(snippets.save(any(Snippet.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(versions.findBySnippet_IdOrderByVersionNumberDesc(id)).thenReturn(java.util.List.of());
+
+        SnippetView rotated = service.rotateShareLink(id, owner);
+
+        assertNotEquals(id, rotated.id());
+        verify(favorites).moveFavorites(id, rotated.id());
+        verify(snippets).delete(existing);
+    }
+
+    @Test
+    void favoriteCanBeAddedForAnAccessibleSnippet() {
+        Account owner = new Account("owner", "encoded");
+        ReflectionTestUtils.setField(owner, "id", 1L);
+        String id = "0123456789abcdef0123456789abcdef";
+        Snippet snippet = new Snippet(
+                id, owner, "title", "content", "java", Visibility.PUBLIC, null, null, Instant.now());
+        when(snippets.findById(id)).thenReturn(Optional.of(snippet));
+
+        FavoriteState result = service.setFavorite(id, owner, null, true);
+
+        assertTrue(result.favorite());
+        verify(favorites).save(any(SnippetFavorite.class));
+    }
+
+    @Test
     void rejectsUnsupportedExpiryValues() {
         ApiException error = assertThrows(ApiException.class, () ->
                 service.create(new Account("owner", "encoded"),
                         request("small", null, 123L, false)));
 
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+    }
+
+    @Test
+    void rejectsInvalidTagsBeforePersistence() {
+        SnippetRequest tagged = new SnippetRequest(
+                "Test snippet", "content", "plaintext", "public", null,
+                null, false, false, java.util.List.of("valid", "bad!"));
+
+        ApiException error = assertThrows(ApiException.class, () ->
+                service.create(new Account("owner", "encoded"), tagged));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        verify(snippets, never()).save(any(Snippet.class));
     }
 
     @Test
@@ -198,6 +280,6 @@ class SnippetServiceTest {
     private static SnippetRequest request(String content, String expiryMode, Long expiresIn, boolean clearPassword) {
         return new SnippetRequest(
                 "Test snippet", content, "plaintext", "public", null,
-                expiresIn, "keep".equals(expiryMode), clearPassword);
+                expiresIn, "keep".equals(expiryMode), clearPassword, null);
     }
 }

@@ -13,7 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -27,30 +29,34 @@ public class SnippetService {
 
     private final SnippetRepository snippets;
     private final SnippetVersionRepository versions;
+    private final SnippetFavoriteRepository favorites;
     private final PasswordEncoder passwordEncoder;
 
     public SnippetService(SnippetRepository snippets, SnippetVersionRepository versions,
+                          SnippetFavoriteRepository favorites,
                           PasswordEncoder passwordEncoder) {
         this.snippets = snippets;
         this.versions = versions;
+        this.favorites = favorites;
         this.passwordEncoder = passwordEncoder;
     }
 
     @Transactional
     @CacheEvict(cacheNames = "public-snippets", allEntries = true)
     public SnippetView create(Account owner, SnippetRequest request) {
-        validateRequest(request, false);
+        Set<String> tags = validateRequest(request, false);
         Instant now = Instant.now();
         String id = UUID.randomUUID().toString().replace("-", "");
         String passwordHash = encodeOptionalPassword(request.password());
         Snippet snippet = new Snippet(
                 id, owner, request.title().trim(), request.content(), request.language(),
                 parseVisibility(request.visibility()), passwordHash, expirationFrom(request.expiresIn(), now), now);
+        snippet.replaceTags(tags);
         snippet = snippets.save(snippet);
         versions.save(new SnippetVersion(
                 snippet, 1, snippet.getTitle(), snippet.getContent(), snippet.getLanguage(),
                 snippet.getVisibility(), now));
-        return SnippetView.from(snippet, true);
+        return SnippetView.from(snippet, true, false);
     }
 
     @Transactional(readOnly = true)
@@ -85,7 +91,9 @@ public class SnippetService {
             throw ApiException.notFound();
         }
         verifyPassword(snippet, password, isOwner);
-        return SnippetView.from(snippet, isOwner);
+        boolean isFavorite = viewer != null
+                && favorites.findByAccount_IdAndSnippet_Id(viewer.getId(), snippet.getId()).isPresent();
+        return SnippetView.from(snippet, isOwner, isFavorite);
     }
 
     @Transactional(readOnly = true)
@@ -96,7 +104,7 @@ public class SnippetService {
     @Transactional
     @CacheEvict(cacheNames = "public-snippets", allEntries = true)
     public SnippetView update(String id, Account owner, SnippetRequest request) {
-        validateRequest(request, true);
+        Set<String> tags = validateRequest(request, true);
         Snippet snippet = snippets.findByIdAndOwner(id, owner).orElseThrow(ApiException::notFound);
         ensureActive(snippet);
         Instant now = Instant.now();
@@ -111,11 +119,77 @@ public class SnippetService {
         snippet.update(
                 request.title().trim(), request.content(), request.language(),
                 parseVisibility(request.visibility()), passwordHash, expiresAt, now);
+        if (request.tags() != null) {
+            snippet.replaceTags(tags);
+        }
         snippets.save(snippet);
         versions.save(new SnippetVersion(
                 snippet, snippet.getCurrentVersion(), snippet.getTitle(), snippet.getContent(),
                 snippet.getLanguage(), snippet.getVisibility(), now));
-        return SnippetView.from(snippet, true);
+        boolean isFavorite = favorites.findByAccount_IdAndSnippet_Id(owner.getId(), id).isPresent();
+        return SnippetView.from(snippet, true, isFavorite);
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = "public-snippets", allEntries = true)
+    public SnippetView restoreVersion(String id, Account owner, int versionNumber) {
+        Snippet current = snippets.findByIdAndOwner(id, owner).orElseThrow(ApiException::notFound);
+        ensureActive(current);
+        SnippetVersion version = versions.findBySnippet_IdAndVersionNumber(id, versionNumber)
+                .orElseThrow(ApiException::notFound);
+        SnippetRequest request = new SnippetRequest(
+                version.getTitle(), version.getContent(), version.getLanguage(), current.getVisibility().name(),
+                null, null, true, false, current.getTags().stream().toList());
+        return update(id, owner, request);
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = "public-snippets", allEntries = true)
+    public SnippetView rotateShareLink(String id, Account owner) {
+        Snippet current = snippets.findByIdAndOwner(id, owner).orElseThrow(ApiException::notFound);
+        ensureActive(current);
+        if (current.getVisibility() == Visibility.PRIVATE) {
+            throw ApiException.badRequest("Private snippets do not have a share link to rotate.");
+        }
+        String newId = UUID.randomUUID().toString().replace("-", "");
+        List<SnippetVersion> previousVersions = versions.findBySnippet_IdOrderByVersionNumberDesc(id);
+        Snippet replacement = snippets.save(current.copyWithId(newId));
+        snippets.flush();
+        versions.saveAll(previousVersions.stream()
+                .map(version -> new SnippetVersion(
+                        replacement, version.getVersionNumber(), version.getTitle(), version.getContent(),
+                        version.getLanguage(), version.getVisibility(), version.getCreatedAt()))
+                .toList());
+        versions.flush();
+        favorites.moveFavorites(id, newId);
+        snippets.delete(current);
+        boolean isFavorite = favorites.findByAccount_IdAndSnippet_Id(owner.getId(), newId).isPresent();
+        return SnippetView.from(replacement, true, isFavorite);
+    }
+
+    @Transactional(readOnly = true)
+    public SnippetPage listFavorites(Account owner, String query, int page, int size) {
+        validateSearch(query, page, size);
+        var result = favorites.findVisibleFavorites(
+                owner.getId(), Instant.now(), query.trim(), pageRequest(page, size));
+        return toPage(result, page, size);
+    }
+
+    @Transactional
+    public FavoriteState setFavorite(String id, Account owner, String password, boolean favorite) {
+        Snippet snippet = findActive(id);
+        boolean isOwner = isOwner(snippet, owner);
+        if (snippet.getVisibility() == Visibility.PRIVATE && !isOwner) {
+            throw ApiException.notFound();
+        }
+        verifyPassword(snippet, password, isOwner);
+        var existing = favorites.findByAccount_IdAndSnippet_Id(owner.getId(), id);
+        if (favorite && existing.isEmpty()) {
+            favorites.save(new SnippetFavorite(owner, snippet));
+        } else if (!favorite && existing.isPresent()) {
+            favorites.delete(existing.get());
+        }
+        return new FavoriteState(favorite);
     }
 
     @Transactional
@@ -164,7 +238,7 @@ public class SnippetService {
         return viewer != null && snippet.getOwner().getId().equals(viewer.getId());
     }
 
-    private void validateRequest(SnippetRequest request, boolean allowKeepExpiration) {
+    private Set<String> validateRequest(SnippetRequest request, boolean allowKeepExpiration) {
         if (request.content().getBytes(StandardCharsets.UTF_8).length > MAX_CONTENT_BYTES) {
             throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "Snippet content must be 100 KB or smaller.");
         }
@@ -190,6 +264,28 @@ public class SnippetService {
         if (request.clearPassword() && !allowKeepExpiration) {
             throw ApiException.badRequest("A new snippet cannot clear an existing password.");
         }
+        return normalizeTags(request.tags());
+    }
+
+    private static Set<String> normalizeTags(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> tags = new LinkedHashSet<>();
+        for (String value : values) {
+            if (value == null) {
+                throw ApiException.badRequest("Tags must be non-empty words of up to 24 characters.");
+            }
+            String tag = value.trim().toLowerCase(Locale.ROOT);
+            if (!tag.matches("^[a-z0-9][a-z0-9 _-]{0,23}$")) {
+                throw ApiException.badRequest("Tags must start with a letter or number and use only letters, numbers, spaces, _ or -.");
+            }
+            tags.add(tag);
+            if (tags.size() > 12) {
+                throw ApiException.badRequest("A snippet can have at most 12 tags.");
+            }
+        }
+        return tags;
     }
 
     private static Visibility parseVisibility(String visibility) {

@@ -94,6 +94,48 @@ public class SnippetController {
                 .body(snippetService.update(id, owner, request));
     }
 
+    @PostMapping("/snippets/{id}/versions/{version}/restore")
+    public ResponseEntity<SnippetView> restoreVersion(
+            @PathVariable("id") String id,
+            @PathVariable("version") int version,
+            @AuthenticationPrincipal Account owner) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(snippetService.restoreVersion(id, owner, version));
+    }
+
+    @PostMapping("/snippets/{id}/rotate-link")
+    public ResponseEntity<SnippetView> rotateShareLink(
+            @PathVariable("id") String id,
+            @AuthenticationPrincipal Account owner) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(snippetService.rotateShareLink(id, owner));
+    }
+
+    @GetMapping("/snippets/favorites")
+    public ResponseEntity<SnippetPage> listFavorites(
+            @AuthenticationPrincipal Account owner,
+            @RequestParam(name = "q", defaultValue = "") String q,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "size", defaultValue = "20") int size) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(snippetService.listFavorites(owner, q, page, size));
+    }
+
+    @PostMapping("/snippets/{id}/favorite")
+    public FavoriteState addFavorite(
+            @PathVariable("id") String id,
+            @AuthenticationPrincipal Account owner,
+            @RequestHeader(value = "X-Snippet-Password", required = false) String password) {
+        return snippetService.setFavorite(id, owner, password, true);
+    }
+
+    @DeleteMapping("/snippets/{id}/favorite")
+    public FavoriteState removeFavorite(
+            @PathVariable("id") String id,
+            @AuthenticationPrincipal Account owner) {
+        return snippetService.setFavorite(id, owner, null, false);
+    }
+
     @DeleteMapping("/snippets/{id}")
     public ResponseEntity<Void> delete(@PathVariable("id") String id, @AuthenticationPrincipal Account owner) {
         snippetService.delete(id, owner);

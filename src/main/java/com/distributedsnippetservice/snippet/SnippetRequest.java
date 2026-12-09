@@ -2,6 +2,9 @@ package com.distributedsnippetservice.snippet;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+
+import java.util.List;
 
 public record SnippetRequest(
         @NotBlank(message = "Title must contain 1 to 120 characters.")
@@ -17,5 +20,6 @@ public record SnippetRequest(
         String password,
         Long expiresIn,
         boolean keepExpiration,
-        boolean clearPassword) {
+        boolean clearPassword,
+        List<String> tags) {
 }

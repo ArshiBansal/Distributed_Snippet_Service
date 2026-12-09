@@ -50,9 +50,11 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
-  list: (scope: "public" | "mine", query: string, page: number) => {
+  list: (scope: "public" | "mine" | "favorites", query: string, page: number) => {
     const params = new URLSearchParams({ q: query, page: String(page), size: "10" });
-    return request<SnippetPage>(`/snippets${scope === "mine" ? "/mine" : ""}?${params}`);
+    const path = scope === "favorites" ? "/snippets/favorites"
+      : scope === "mine" ? "/snippets/mine" : "/snippets";
+    return request<SnippetPage>(`${path}?${params}`);
   },
   get: (id: string, password?: string) =>
     request<Snippet>(`/snippets/${encodeURIComponent(id)}`, {
@@ -79,8 +81,20 @@ export const api = {
         expiresIn: draft.expiresIn === "keep" || !draft.expiresIn ? null : Number(draft.expiresIn),
         keepExpiration: draft.expiresIn === "keep",
         clearPassword: draft.clearPassword,
+        tags: draft.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
       }),
     }),
   remove: (id: string) => request<void>(`/snippets/${encodeURIComponent(id)}`, { method: "DELETE" }),
   history: (id: string) => request<SnippetVersion[]>(`/snippets/${encodeURIComponent(id)}/versions`),
+  restore: (id: string, version: number) =>
+    request<Snippet>(`/snippets/${encodeURIComponent(id)}/versions/${version}/restore`, { method: "POST" }),
+  rotateLink: (id: string) =>
+    request<Snippet>(`/snippets/${encodeURIComponent(id)}/rotate-link`, { method: "POST" }),
+  favorite: (id: string, password?: string) =>
+    request<{ favorite: boolean }>(`/snippets/${encodeURIComponent(id)}/favorite`, {
+      method: "POST",
+      headers: password ? { "X-Snippet-Password": password } : undefined,
+    }),
+  unfavorite: (id: string) =>
+    request<{ favorite: boolean }>(`/snippets/${encodeURIComponent(id)}/favorite`, { method: "DELETE" }),
 };

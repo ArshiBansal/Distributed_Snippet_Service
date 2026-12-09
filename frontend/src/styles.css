@@ -192,3 +192,31 @@ footer { display: flex; justify-content: space-between; padding: 34px 0 28px; co
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+.library-scopes { display: flex; gap: 10px; }
+.field-hint { display: block; margin: -8px 0 8px; color: #74818b; font-size: 10px; }
+.snippet-tag-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.snippet-tag { padding: 3px 6px; border: 1px solid #334239; border-radius: 999px; color: #b6d59f; background: #202c27; font: 9px var(--mono); }
+.view-tag-list { margin: -12px 0 15px; }
+.conflict-panel { margin-top: 14px; padding: 13px; border: 1px solid #76513a; border-radius: 7px; background: rgba(99, 65, 38, .14); }
+.conflict-panel h3, .versions-panel h3 { margin: 0 0 8px; color: #e0c398; font-size: 13px; }
+.conflict-panel > .button-row { justify-content: flex-end; flex-wrap: wrap; margin-top: 10px; }
+.diff-panel { margin: 14px 0; overflow: hidden; border: 1px solid #303c49; border-radius: 7px; background: #10161e; }
+.diff-labels { display: flex; justify-content: space-between; padding: 9px 12px; border-bottom: 1px solid #303c49; color: #94a1ad; font: 10px var(--mono); }
+.diff-panel pre { max-height: 38vh; overflow: auto; margin: 0; padding: 10px 0; color: #cfd8dc; font: 11px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-line { display: block; padding: 0 12px; }
+.diff-added { color: #a9e3a9; background: rgba(54, 112, 62, .2); }
+.diff-removed { color: #f0a09b; background: rgba(136, 55, 55, .2); }
+.diff-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0; }
+.diff-columns section { min-width: 0; }
+.diff-columns h3 { margin: 0; padding: 8px; color: #aab5bf; font: 10px var(--mono); }
+.diff-columns pre { max-height: 38vh; overflow: auto; margin: 0; padding: 10px; border: 1px solid #303c49; border-radius: 6px; color: #d5e0dc; background: #10161e; font: 10px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-columns > .view-info { grid-column: 1 / -1; }
+.syntax-keyword { color: #c6a9f5; }
+.syntax-string { color: #b7d99b; }
+.syntax-number { color: #e4b47d; }
+.syntax-comment { color: #71847b; font-style: italic; }
+.version-entry { align-items: center; }
+.version-entry .button-row { gap: 12px; }
+@media (max-width: 580px) {
+  .diff-columns { grid-template-columns: 1fr; }
+}
