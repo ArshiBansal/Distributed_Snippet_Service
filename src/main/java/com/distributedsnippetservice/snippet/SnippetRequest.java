@@ -2,7 +2,6 @@ package com.distributedsnippetservice.snippet;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.Size;
 
 public record SnippetRequest(
         @NotBlank(message = "Title must contain 1 to 120 characters.")
@@ -15,7 +14,6 @@ public record SnippetRequest(
         String language,
         @NotBlank(message = "Visibility is required.")
         String visibility,
-        @Size(max = 72, message = "Snippet password must be no more than 72 characters.")
         String password,
         Long expiresIn,
         boolean keepExpiration,

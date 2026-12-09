@@ -178,10 +178,11 @@ public class SnippetService {
         if (request.keepExpiration() && request.expiresIn() != null) {
             throw ApiException.badRequest("Choose either a new expiration or keep the current expiration.");
         }
-        if (request.password() != null && !request.password().isBlank()
-                && (request.password().length() < 4
-                    || request.password().getBytes(StandardCharsets.UTF_8).length > 72)) {
-            throw ApiException.badRequest("Snippet password must be between 4 and 72 UTF-8 bytes.");
+        if (request.password() != null && !request.password().isBlank()) {
+            int passwordBytes = request.password().getBytes(StandardCharsets.UTF_8).length;
+            if (passwordBytes < 4 || passwordBytes > 72) {
+                throw ApiException.badRequest("Snippet password must be between 4 and 72 UTF-8 bytes.");
+            }
         }
         if (request.clearPassword() && (request.password() != null && !request.password().isBlank())) {
             throw ApiException.badRequest("Do not provide a replacement password while removing the current password.");

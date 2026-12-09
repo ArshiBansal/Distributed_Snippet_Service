@@ -2,6 +2,7 @@ package com.distributedsnippetservice.snippet;
 
 import com.distributedsnippetservice.account.Account;
 import com.distributedsnippetservice.common.ApiException;
+import jakarta.persistence.Version;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.junit.jupiter.api.BeforeEach;
@@ -115,6 +116,39 @@ class SnippetServiceTest {
                         request("é".repeat(50_001), null, null, false)));
 
         assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, error.getStatus());
+    }
+
+    @Test
+    void acceptsSnippetPasswordAtMinimumUtf8ByteLength() {
+        Account owner = new Account("owner", "encoded");
+        when(snippets.save(any(Snippet.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(passwordEncoder.encode("éé")).thenReturn("encoded-password");
+        SnippetRequest request = new SnippetRequest(
+                "Test snippet", "content", "plaintext", "public", "éé",
+                null, false, false);
+
+        SnippetView created = service.create(owner, request);
+
+        assertEquals("content", created.content());
+        verify(passwordEncoder).encode("éé");
+    }
+
+    @Test
+    void rejectsSnippetPasswordOverMaximumUtf8ByteLength() {
+        SnippetRequest request = new SnippetRequest(
+                "Test snippet", "content", "plaintext", "public", "é".repeat(37),
+                null, false, false);
+
+        ApiException error = assertThrows(ApiException.class, () ->
+                service.create(new Account("owner", "encoded"), request));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        verify(snippets, never()).save(any(Snippet.class));
+    }
+
+    @Test
+    void snippetUsesJpaOptimisticLockingForConcurrentUpdates() throws NoSuchFieldException {
+        assertTrue(Snippet.class.getDeclaredField("lockVersion").isAnnotationPresent(Version.class));
     }
 
     @Test
