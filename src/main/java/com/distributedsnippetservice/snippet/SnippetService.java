@@ -171,8 +171,12 @@ public class SnippetService {
     public SnippetPage listFavorites(Account owner, String query, int page, int size) {
         validateSearch(query, page, size);
         var result = favorites.findVisibleFavorites(
-                owner.getId(), Instant.now(), query.trim(), pageRequest(page, size));
+                owner.getId(), Instant.now(), escapeLikeWildcards(query.trim()), pageRequest(page, size));
         return toPage(result, page, size);
+    }
+
+    private static String escapeLikeWildcards(String query) {
+        return query.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     @Transactional

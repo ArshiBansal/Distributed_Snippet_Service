@@ -26,10 +26,10 @@ public interface SnippetFavoriteRepository extends JpaRepository<SnippetFavorite
           and (f.snippet.visibility <> com.distributedsnippetservice.snippet.Visibility.PRIVATE
                or f.snippet.owner.id = :accountId)
           and (f.snippet.expiresAt is null or f.snippet.expiresAt > :now)
-          and (:query = '' or lower(f.snippet.title) like concat(concat('%', lower(:query)), '%')
-               or lower(f.snippet.content) like concat(concat('%', lower(:query)), '%')
+          and (:query = '' or lower(f.snippet.title) like concat(concat('%', lower(:query)), '%') escape '!'
+               or lower(f.snippet.content) like concat(concat('%', lower(:query)), '%') escape '!'
                or exists (select tag from Snippet tagged join tagged.tags tag
-                          where tagged.id = f.snippet.id and lower(tag) like concat(concat('%', lower(:query)), '%')))
+                          where tagged.id = f.snippet.id and lower(tag) like concat(concat('%', lower(:query)), '%') escape '!'))
         order by f.createdAt desc
         """, countQuery = """
         select count(f) from SnippetFavorite f
@@ -37,10 +37,10 @@ public interface SnippetFavoriteRepository extends JpaRepository<SnippetFavorite
           and (f.snippet.visibility <> com.distributedsnippetservice.snippet.Visibility.PRIVATE
                or f.snippet.owner.id = :accountId)
           and (f.snippet.expiresAt is null or f.snippet.expiresAt > :now)
-          and (:query = '' or lower(f.snippet.title) like concat(concat('%', lower(:query)), '%')
-               or lower(f.snippet.content) like concat(concat('%', lower(:query)), '%')
+          and (:query = '' or lower(f.snippet.title) like concat(concat('%', lower(:query)), '%') escape '!'
+               or lower(f.snippet.content) like concat(concat('%', lower(:query)), '%') escape '!'
                or exists (select tag from Snippet tagged join tagged.tags tag
-                          where tagged.id = f.snippet.id and lower(tag) like concat(concat('%', lower(:query)), '%')))
+                          where tagged.id = f.snippet.id and lower(tag) like concat(concat('%', lower(:query)), '%') escape '!'))
         """)
     Page<Snippet> findVisibleFavorites(@Param("accountId") Long accountId,
                                        @Param("now") Instant now,
