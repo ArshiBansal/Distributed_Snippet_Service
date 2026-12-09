@@ -1,6 +1,7 @@
 package com.distributedsnippetservice.common;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -30,10 +31,24 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.status").doesNotExist());
     }
 
+    @Test
+    void optimisticLockConflictUsesConflictApiErrorResponse() throws Exception {
+        mockMvc.perform(post("/binding/optimistic-conflict"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.error")
+                        .value("This record was updated by another request. Please retry."));
+    }
+
     @RestController
     private static class BindingController {
         @PostMapping("/binding")
         void bind(@RequestBody BindingRequest request) {
+        }
+
+        @PostMapping("/binding/optimistic-conflict")
+        void optimisticConflict() {
+            throw new OptimisticLockingFailureException("stale update");
         }
     }
 

@@ -15,11 +15,13 @@ export interface SnippetSummary {
   expiresAt: string | null;
   version: number;
   hasPassword: boolean;
+  tags: string[];
 }
 
 export interface Snippet extends SnippetSummary {
   content: string;
   isOwner: boolean;
+  isFavorite: boolean;
 }
 
 export interface SnippetPage {
@@ -46,4 +48,5 @@ export interface SnippetDraft {
   password: string;
   expiresIn: string;
   clearPassword: boolean;
+  tags: string;
 }

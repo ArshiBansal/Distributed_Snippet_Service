@@ -13,12 +13,16 @@ This is a **proprietary, non-open-source project**. No permission to use, copy, 
 - Optional password-protected sharing; snippet passwords are BCrypt-hashed and never returned by the API.
 - Expiration choices of 1 hour, 1 day, 7 days, or 30 days; edits can preserve, replace, or clear expiration.
 - Search and pagination for public snippets, plus a separate owner-only listing for all unexpired snippets.
-- Immutable version snapshots on create and every edit; history is owner-only.
+- Immutable version snapshots on create and every edit; owners can compare versions and restore a snapshot as a new version.
+- Snippet tags are searchable and shown in the library; signed-in users can keep a paginated favorites list.
+- Optimistic locking prevents simultaneous edits from silently overwriting one another; conflicts return HTTP 409.
+- Owners can revoke shared access, rotate a password, or rotate a share link while preserving version history and favorites.
+- Syntax-highlighted previews for common code tokens, with plain text still rendered as text.
 - Raw text endpoint with `text/plain`, `nosniff`, and `no-store` headers.
 - Redis-backed public-search cache (20-second TTL, cleared after writes) and atomic, shared per-IP request limits.
 - PostgreSQL full-text search for public and owner snippet lists, backed by a generated search vector and GIN index.
 - Actuator health/readiness endpoints (readiness checks PostgreSQL and Redis) and Prometheus metrics for operations.
-- React UI for editing, browsing, searching, authentication, visibility, password protection, expiration, raw view, and version history.
+- React UI for editing, browsing, tag search, favorites, conflict recovery, syntax-highlighted previews, version compare/restore, and sharing controls.
 
 ## Project layout
 
@@ -40,13 +44,13 @@ LICENSE                                       Proprietary rights notice
 
 For a guided explanation of the technologies, request flow, and key files, see [STACK_GUIDE.md](STACK_GUIDE.md).
 
-There is no `requirements.txt`: this project has no Python runtime or Python dependencies. `pom.xml` declares the backend dependencies, and `frontend/package.json` pins the direct React/TypeScript dependency versions. A generated npm lockfile is not included: npm was unavailable in this environment, and no lockfile was fabricated. The CI frontend job currently resolves dependencies with `npm install`; commit a lockfile generated with npm and switch that step to `npm ci` to make transitive dependency resolution reproducible.
+There is no `requirements.txt`: this project has no Python runtime or Python dependencies. `pom.xml` declares the backend dependencies, and `frontend/package.json` with the committed `frontend/package-lock.json` pins the frontend dependency tree. The CI frontend job uses `npm ci` to install the locked versions reproducibly.
 
 ## Requirements before running
 
 The local environment currently has Java 25 and `javac` available, but does **not** have Maven, Node.js/npm, Docker, PostgreSQL, or Redis available on `PATH`. No dependencies, packages, databases, toolchains, or downloads were installed as part of this change, so the app could not be launched or built here.
 
-The version selector files document the intended JDK and Node.js versions; they do not install either runtime or npm. The npm manifest requires Node.js 20+ and npm 9+. `package.json` pins direct frontend dependencies, but without a generated `package-lock.json`, npm may resolve different compatible transitive dependency versions on later installs.
+The version selector files document the intended JDK and Node.js versions; they do not install either runtime or npm. The npm manifest requires Node.js 20+ and npm 9+. The committed `frontend/package-lock.json` records the frontend's transitive dependency versions for reproducible installs with `npm ci`.
 
 To run it later, provide:
 
@@ -101,7 +105,7 @@ The API is available at `http://localhost:8080`; PostgreSQL and Redis are also p
 
    ```powershell
    Set-Location frontend
-   npm install
+   npm ci
    npm run dev
    ```
 
@@ -125,12 +129,17 @@ All API routes are under `/api`. JSON request and response properties use camelC
 | `GET /api/auth/me` | Signed in | Get the current account |
 | `GET /api/snippets?q=&page=1&size=20` | Public | Search listed, public, unexpired snippets |
 | `GET /api/snippets/mine?q=&page=1&size=20` | Signed in | List the current user's unexpired snippets |
+| `GET /api/snippets/favorites?q=&page=1&size=20` | Signed in | List favorited snippets visible to the current account |
 | `POST /api/snippets` | Signed in | Create a snippet |
 | `GET /api/snippets/{id}` | Public or owner | View a snippet; send `X-Snippet-Password` if protected |
 | `GET /api/snippets/{id}/raw` | Public or owner | Get plain text, with the same visibility/password rules |
 | `PUT /api/snippets/{id}` | Owner | Update snippet and append a version |
 | `DELETE /api/snippets/{id}` | Owner | Delete snippet and its version history |
 | `GET /api/snippets/{id}/versions` | Owner | Read immutable version snapshots |
+| `POST /api/snippets/{id}/versions/{version}/restore` | Owner | Restore a snapshot as a new version |
+| `POST /api/snippets/{id}/favorite` | Signed in | Favorite a snippet; send `X-Snippet-Password` if protected |
+| `DELETE /api/snippets/{id}/favorite` | Signed in | Remove a snippet from favorites |
+| `POST /api/snippets/{id}/rotate-link` | Owner | Replace the share ID and invalidate the previous link |
 
 Snippet create/update JSON:
 
@@ -143,11 +152,12 @@ Snippet create/update JSON:
   "password": null,
   "expiresIn": null,
   "keepExpiration": false,
-  "clearPassword": false
+  "clearPassword": false,
+  "tags": ["javascript", "utilities"]
 }
 ```
 
-`visibility` accepts `PUBLIC`, `UNLISTED`, or `PRIVATE`. Content is limited to 100,000 UTF-8 bytes; title is 1–120 characters and language is a 1–32 character identifier. Account passwords are 10–72 UTF-8 bytes; snippet passwords are 4–72 UTF-8 bytes. `expiresIn` accepts `3600`, `86400`, `604800`, or `2592000` seconds. On update, set `keepExpiration: true` to preserve the existing expiration; otherwise a null `expiresIn` clears it. Set `clearPassword: true` to remove the current snippet password; omit `password` to keep it. API errors have the shape `{"error":"..."}`.
+`visibility` accepts `PUBLIC`, `UNLISTED`, or `PRIVATE`. Content is limited to 100,000 UTF-8 bytes; title is 1–120 characters and language is a 1–32 character identifier. Tags are optional, limited to 12, and each must start with a letter or number and contain at most 24 letters, numbers, spaces, `_` or `-`. Account passwords are 10–72 UTF-8 bytes; snippet passwords are 4–72 UTF-8 bytes. `expiresIn` accepts `3600`, `86400`, `604800`, or `2592000` seconds. On update, set `keepExpiration: true` to preserve the existing expiration; otherwise a null `expiresIn` clears it. Set `clearPassword: true` to remove the current snippet password; omit `password` to keep it. Optimistic-lock conflicts return 409 and require reviewing the latest version before retrying. API errors have the shape `{"error":"..."}`.
 
 ## Security and operational limits
 

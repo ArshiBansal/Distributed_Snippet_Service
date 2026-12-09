@@ -1,6 +1,7 @@
 package com.distributedsnippetservice.common;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -38,6 +39,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiError> handleConflict() {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiError("A record with those details already exists."));
+    }
+
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<ApiError> handleOptimisticLockConflict() {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new ApiError("This record was updated by another request. Please retry."));
     }
 
     @ExceptionHandler(AccessDeniedException.class)

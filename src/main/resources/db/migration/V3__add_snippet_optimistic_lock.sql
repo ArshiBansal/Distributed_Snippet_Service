@@ -1,0 +1,2 @@
+ALTER TABLE snippets
+    ADD COLUMN lock_version BIGINT NOT NULL DEFAULT 0;

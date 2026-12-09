@@ -11,6 +11,7 @@ const emptyDraft: SnippetDraft = {
   password: "",
   expiresIn: "",
   clearPassword: false,
+  tags: "",
 };
 
 describe("pageAfterDeletingItem", () => {
@@ -33,7 +34,13 @@ describe("validateDraft", () => {
   it("measures UTF-8 bytes and validates the optional password", () => {
     expect(validateDraft({ ...emptyDraft, password: "abc" }))
       .toBe("Snippet passwords must be 4 to 72 UTF-8 bytes.");
+    expect(validateDraft({ ...emptyDraft, password: "éé" })).toBeNull();
     expect(validateDraft({ ...emptyDraft, password: "🙂".repeat(19) }))
       .toBe("Snippet passwords must be 4 to 72 UTF-8 bytes.");
+  });
+
+  it("accepts valid tags and rejects invalid tag values", () => {
+    expect(validateDraft({ ...emptyDraft, tags: "backend, Java_2" })).toBeNull();
+    expect(validateDraft({ ...emptyDraft, tags: "valid, invalid!" })).toContain("Use up to 12 tags");
   });
 });

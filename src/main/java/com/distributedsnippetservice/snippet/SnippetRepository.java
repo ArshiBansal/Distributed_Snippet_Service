@@ -15,13 +15,17 @@ public interface SnippetRepository extends JpaRepository<Snippet, String> {
         select s.* from snippets s
         where s.visibility = 'PUBLIC'
           and (s.expires_at is null or s.expires_at > :now)
-          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query))
+          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query)
+               or exists (select 1 from snippet_tags st where st.snippet_id = s.id
+                          and strpos(st.tag, lower(:query)) > 0))
         order by s.created_at desc
         """, countQuery = """
         select count(*) from snippets s
         where s.visibility = 'PUBLIC'
           and (s.expires_at is null or s.expires_at > :now)
-          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query))
+          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query)
+               or exists (select 1 from snippet_tags st where st.snippet_id = s.id
+                          and strpos(st.tag, lower(:query)) > 0))
         """, nativeQuery = true)
     Page<Snippet> searchPublic(@Param("query") String query, @Param("now") Instant now, Pageable pageable);
 
@@ -29,13 +33,17 @@ public interface SnippetRepository extends JpaRepository<Snippet, String> {
         select s.* from snippets s
         where s.owner_id = :ownerId
           and (s.expires_at is null or s.expires_at > :now)
-          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query))
+          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query)
+               or exists (select 1 from snippet_tags st where st.snippet_id = s.id
+                          and strpos(st.tag, lower(:query)) > 0))
         order by s.updated_at desc
         """, countQuery = """
         select count(*) from snippets s
         where s.owner_id = :ownerId
           and (s.expires_at is null or s.expires_at > :now)
-          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query))
+          and (cast(:query as text) = '' or s.search_vector @@ plainto_tsquery('simple', :query)
+               or exists (select 1 from snippet_tags st where st.snippet_id = s.id
+                          and strpos(st.tag, lower(:query)) > 0))
         """, nativeQuery = true)
     Page<Snippet> searchOwned(@Param("ownerId") Long ownerId, @Param("query") String query,
                               @Param("now") Instant now, Pageable pageable);

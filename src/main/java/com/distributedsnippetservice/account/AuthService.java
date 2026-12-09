@@ -105,8 +105,9 @@ public class AuthService {
     }
 
     private static void validateBcryptPassword(String password) {
-        if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
-            throw ApiException.badRequest("Password must be no more than 72 UTF-8 bytes.");
+        int passwordBytes = password.getBytes(StandardCharsets.UTF_8).length;
+        if (passwordBytes < 10 || passwordBytes > 72) {
+            throw ApiException.badRequest("Password must be between 10 and 72 UTF-8 bytes.");
         }
     }
 }

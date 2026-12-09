@@ -2,6 +2,8 @@ package com.distributedsnippetservice.snippet;
 
 import com.distributedsnippetservice.account.Account;
 import jakarta.persistence.Column;
+import jakarta.persistence.CollectionTable;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -10,8 +12,11 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 
 import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 @Entity
 @Table(name = "snippets")
@@ -52,6 +57,15 @@ public class Snippet {
     @Column(name = "current_version", nullable = false)
     private int currentVersion;
 
+    @Version
+    @Column(name = "lock_version", nullable = false)
+    private long lockVersion;
+
+    @ElementCollection
+    @CollectionTable(name = "snippet_tags", joinColumns = @JoinColumn(name = "snippet_id"))
+    @Column(name = "tag", nullable = false, length = 24)
+    private Set<String> tags = new LinkedHashSet<>();
+
     protected Snippet() {
     }
 
@@ -82,6 +96,20 @@ public class Snippet {
         this.currentVersion++;
     }
 
+    public void replaceTags(Set<String> tags) {
+        this.tags.clear();
+        this.tags.addAll(tags);
+    }
+
+    public Snippet copyWithId(String newId) {
+        Snippet copy = new Snippet(
+                newId, owner, title, content, language, visibility, passwordHash, expiresAt, createdAt);
+        copy.updatedAt = updatedAt;
+        copy.currentVersion = currentVersion;
+        copy.replaceTags(tags);
+        return copy;
+    }
+
     public String getId() { return id; }
     public Account getOwner() { return owner; }
     public String getTitle() { return title; }
@@ -93,4 +121,5 @@ public class Snippet {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public int getCurrentVersion() { return currentVersion; }
+    public Set<String> getTags() { return Set.copyOf(tags); }
 }

@@ -47,6 +47,7 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/api/health", "/actuator/health", "/actuator/health/**", "/error").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/snippets/favorites").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/snippets/mine", "/api/snippets/*/versions").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/snippets", "/api/snippets/*", "/api/snippets/*/raw").permitAll()
                         .anyRequest().authenticated())

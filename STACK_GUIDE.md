@@ -40,7 +40,7 @@ For example, creating a snippet goes from the React form to the API client, then
 | `src/main/java/com/distributedsnippetservice/security/` | Session authentication and Redis-backed rate limiting. |
 | `src/main/java/com/distributedsnippetservice/config/` | Spring Security and Redis configuration. |
 | `src/main/resources/application.yml` | Runtime settings and environment-variable names. |
-| `src/main/resources/db/migration/` | Database schema history. V1 creates the original tables; V2 adds a generated full-text search vector and GIN index without changing V1. |
+| `src/main/resources/db/migration/` | Database schema history. V1 creates the original tables; V2 adds full-text search, V3 adds optimistic locking, and V4 adds tags and favorites. |
 | `src/test/java/` and `frontend/src/*.test.ts` | Backend and frontend tests. |
 | `pom.xml` and `frontend/package.json` | Backend and frontend dependency declarations and frontend scripts. |
 | `compose.yaml` and `Dockerfile` | Local backing services and API container build. |
@@ -48,9 +48,11 @@ For example, creating a snippet goes from the React form to the API client, then
 
 ## The database and migrations
 
-PostgreSQL is the source of truth for accounts, snippets, and immutable snippet versions. On startup, Flyway checks which migrations have already run and applies only new ones. Existing installations must keep old migrations unchanged; schema changes belong in a new, numbered migration.
+PostgreSQL is the source of truth for accounts, snippets, immutable snippet versions, tags, and favorites. On startup, Flyway checks which migrations have already run and applies only new ones. Existing installations must keep old migrations unchanged; schema changes belong in a new, numbered migration.
 
 The V2 migration creates a stored `tsvector` from each snippet's title, content, and language, then adds a PostgreSQL GIN index. Public and owner-only searches use that vector. A blank search still lists all snippets that the caller is allowed to see.
+
+V3 adds the persistence version used to reject concurrent writes. V4 adds normalized snippet tags and account-scoped favorites. Link rotation creates a new snippet ID, copies its immutable history and tags, transfers favorites, then removes the old ID so the old shared link stops working.
 
 ## Running and checking the app
 
@@ -60,7 +62,7 @@ The commands below assume the required tools are already installed. They do not 
 - To run the frontend separately, use the scripts declared in `frontend/package.json`; Vite serves it on `http://localhost:5173`.
 - `mvn test` runs backend tests. From `frontend`, `npm test` runs frontend tests and `npm run build` type-checks and builds the UI.
 
-The frontend does not currently have a checked-in `package-lock.json`. Direct dependency versions are pinned in `frontend/package.json`, but transitive versions may vary. A lockfile should be generated with npm and committed before changing CI from `npm install` to `npm ci`.
+The frontend's `package-lock.json` is checked in alongside `package.json`, locking direct and transitive dependency versions. CI installs them reproducibly with `npm ci`.
 
 ## Operational and security notes
 
