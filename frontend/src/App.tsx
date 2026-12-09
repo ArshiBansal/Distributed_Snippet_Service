@@ -304,7 +304,21 @@ function App() {
         ? await api.unfavorite(selected.id)
         : await api.favorite(selected.id, viewPassword || undefined);
       setSelected({ ...selected, isFavorite: result.favorite });
-      if (scope === "favorites" && !result.favorite) await loadSnippets();
+      if (scope === "favorites" && !result.favorite) {
+        const wasOnCurrentPage = items.some((item) => item.id === selected.id);
+        if (wasOnCurrentPage) {
+          latestListRequest.current += 1;
+          const nextPage = pageAfterDeletingItem(page, total, 10);
+          setTotal((currentTotal) => Math.max(0, currentTotal - 1));
+          if (nextPage === page) {
+            await loadSnippets();
+          } else {
+            setPage(nextPage);
+          }
+        } else {
+          await loadSnippets();
+        }
+      }
     } catch (error) {
       setFavoriteMessage(error instanceof Error ? error.message : "Unable to update favorites.");
     }

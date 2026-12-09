@@ -115,6 +115,19 @@ class SnippetServiceTest {
     }
 
     @Test
+    void favoriteSearchEscapesLikeWildcardsAndEscapeCharacters() {
+        Account owner = new Account("owner", "encoded");
+        ReflectionTestUtils.setField(owner, "id", 1L);
+        when(favorites.findVisibleFavorites(anyLong(), any(Instant.class), anyString(), any(Pageable.class)))
+                .thenReturn(Page.empty());
+
+        service.listFavorites(owner, "  50%_off!  ", 1, 10);
+
+        verify(favorites).findVisibleFavorites(
+                eq(1L), any(Instant.class), eq("50!%!_off!!"), any(Pageable.class));
+    }
+
+    @Test
     void rejectsContentOverTheByteLimitBeforePersistence() {
         ApiException error = assertThrows(ApiException.class, () ->
                 service.create(new Account("owner", "encoded"),
