@@ -36,11 +36,12 @@ For example, creating a snippet goes from the React form to the API client, then
 | `frontend/src/api.ts` | How the browser sends requests to the API. |
 | `frontend/src/types.ts` and `frontend/src/validation.ts` | Frontend data shapes and form validation. |
 | `src/main/java/com/distributedsnippetservice/account/` | Account registration, login, and session behavior. |
+| `src/main/java/com/distributedsnippetservice/workspace/` | Shared workspace ownership, membership roles, and access rules. |
 | `src/main/java/com/distributedsnippetservice/snippet/` | Snippet routes, business rules, database access, and response types. |
 | `src/main/java/com/distributedsnippetservice/security/` | Session authentication and Redis-backed rate limiting. |
 | `src/main/java/com/distributedsnippetservice/config/` | Spring Security and Redis configuration. |
 | `src/main/resources/application.yml` | Runtime settings and environment-variable names. |
-| `src/main/resources/db/migration/` | Database schema history. V1 creates the original tables; V2 adds full-text search, V3 adds optimistic locking, and V4 adds tags and favorites. |
+| `src/main/resources/db/migration/` | Database schema history. V1 creates the original tables; V2 adds full-text search, V3 adds optimistic locking, V4 adds tags and favorites, and V5 adds shared workspaces. |
 | `src/test/java/` and `frontend/src/*.test.ts` | Backend and frontend tests. |
 | `pom.xml` and `frontend/package.json` | Backend and frontend dependency declarations and frontend scripts. |
 | `compose.yaml` and `Dockerfile` | Local backing services and API container build. |
@@ -52,7 +53,9 @@ PostgreSQL is the source of truth for accounts, snippets, immutable snippet vers
 
 The V2 migration creates a stored `tsvector` from each snippet's title, content, and language, then adds a PostgreSQL GIN index. Public and owner-only searches use that vector. A blank search still lists all snippets that the caller is allowed to see.
 
-V3 adds the persistence version used to reject concurrent writes. V4 adds normalized snippet tags and account-scoped favorites. Link rotation creates a new snippet ID, copies its immutable history and tags, transfers favorites, then removes the old ID so the old shared link stops working.
+V3 adds the persistence version used to reject concurrent writes. V4 adds normalized snippet tags and account-scoped favorites. V5 adds workspaces and owner/editor/viewer memberships, and allows snippets to belong to a workspace. Workspace snippets are private to members; owners manage membership and ownership, editors manage snippets, and viewers are read-only. Link rotation creates a new snippet ID, copies its immutable history and tags, transfers favorites, then removes the old ID so the old shared link stops working.
+
+Expired snippets are deleted by a scheduled bounded-batch job. Foreign-key cascades remove version snapshots, tags, and favorites. The cleanup interval and batch limits are configurable through `SNIPPET_CLEANUP_INTERVAL`, `SNIPPET_CLEANUP_BATCH_SIZE`, and `SNIPPET_CLEANUP_MAX_BATCHES`.
 
 ## Running and checking the app
 
@@ -60,7 +63,7 @@ The commands below assume the required tools are already installed. They do not 
 
 - `docker compose up --build` starts the API, PostgreSQL, and Redis. The API listens on `http://localhost:8080`.
 - To run the frontend separately, use the scripts declared in `frontend/package.json`; Vite serves it on `http://localhost:5173`.
-- `mvn test` runs backend tests. From `frontend`, `npm test` runs frontend tests and `npm run build` type-checks and builds the UI.
+- `mvn test` runs backend unit tests. Set `RUN_INTEGRATION_TESTS=true` with PostgreSQL and Redis available to also execute the database/cache integration tests. CI provisions both using workflow service containers. From `frontend`, `npm test` runs frontend tests and `npm run build` type-checks and builds the UI.
 
 The frontend's `package-lock.json` is checked in alongside `package.json`, locking direct and transitive dependency versions. CI installs them reproducibly with `npm ci`.
 

@@ -9,6 +9,7 @@ This is a **proprietary, non-open-source project**. No permission to use, copy, 
 ## What it does
 
 - Account registration and login with BCrypt password hashing and 24-hour opaque bearer sessions stored in Redis.
+- Account password changes, account deletion, and revocation of every active session; account deletion requires ownership transfer for any shared workspace.
 - Create, view, edit, and delete owned snippets with public, unlisted, or private visibility.
 - Optional password-protected sharing; snippet passwords are BCrypt-hashed and never returned by the API.
 - Expiration choices of 1 hour, 1 day, 7 days, or 30 days; edits can preserve, replace, or clear expiration.
@@ -23,6 +24,8 @@ This is a **proprietary, non-open-source project**. No permission to use, copy, 
 - PostgreSQL full-text search for public and owner snippet lists, backed by a generated search vector and GIN index.
 - Actuator health/readiness endpoints (readiness checks PostgreSQL and Redis) and Prometheus metrics for operations.
 - React UI for editing, browsing, tag search, favorites, conflict recovery, syntax-highlighted previews, version compare/restore, and sharing controls.
+- Shared team workspaces with owner/editor/viewer roles. Owners invite existing usernames and manage membership; editors can create, edit, and delete team snippets; viewers can read. Workspace snippets are not publicly listed or accessible outside their membership.
+- A scheduled, bounded cleanup removes expired snippets in batches; PostgreSQL cascades remove their versions, tags, and favorites.
 
 ## Project layout
 
@@ -127,16 +130,29 @@ All API routes are under `/api`. JSON request and response properties use camelC
 | `POST /api/auth/login` | Public | Authenticate |
 | `POST /api/auth/logout` | Signed in | Revoke the current Redis session |
 | `GET /api/auth/me` | Signed in | Get the current account |
+| `PUT /api/auth/password` | Signed in | Change password after confirming the current password; revokes all sessions |
+| `POST /api/auth/sessions/revoke` | Signed in | Revoke every active session, including the current one |
+| `DELETE /api/auth/me` | Signed in | Delete the account after password confirmation; blocked while it owns a workspace |
+| `GET /api/workspaces` | Signed in | List workspaces the account belongs to and its role |
+| `POST /api/workspaces` | Signed in | Create an owner-managed workspace |
+| `GET /api/workspaces/{id}/members` | Workspace member | List workspace members |
+| `POST /api/workspaces/{id}/members` | Workspace owner | Invite an existing username as editor or viewer |
+| `PUT /api/workspaces/{id}/members/{accountId}` | Workspace owner | Change a member's editor/viewer role |
+| `DELETE /api/workspaces/{id}/members/{accountId}` | Workspace owner | Remove a member |
+| `POST /api/workspaces/{id}/transfer` | Workspace owner | Transfer ownership to an existing member |
+| `DELETE /api/workspaces/{id}` | Workspace owner | Delete workspace and its snippets |
+| `GET /api/workspaces/{id}/snippets?q=&page=1&size=20` | Workspace member | Search workspace snippets |
+| `POST /api/workspaces/{id}/snippets` | Workspace editor/owner | Create a private-to-members workspace snippet |
 | `GET /api/snippets?q=&page=1&size=20` | Public | Search listed, public, unexpired snippets |
 | `GET /api/snippets/mine?q=&page=1&size=20` | Signed in | List the current user's unexpired snippets |
 | `GET /api/snippets/favorites?q=&page=1&size=20` | Signed in | List favorited snippets visible to the current account |
 | `POST /api/snippets` | Signed in | Create a snippet |
-| `GET /api/snippets/{id}` | Public or owner | View a snippet; send `X-Snippet-Password` if protected |
+| `GET /api/snippets/{id}` | Public, owner, or workspace member | View a snippet; send `X-Snippet-Password` if protected |
 | `GET /api/snippets/{id}/raw` | Public or owner | Get plain text, with the same visibility/password rules |
-| `PUT /api/snippets/{id}` | Owner | Update snippet and append a version |
-| `DELETE /api/snippets/{id}` | Owner | Delete snippet and its version history |
-| `GET /api/snippets/{id}/versions` | Owner | Read immutable version snapshots |
-| `POST /api/snippets/{id}/versions/{version}/restore` | Owner | Restore a snapshot as a new version |
+| `PUT /api/snippets/{id}` | Owner or workspace editor | Update snippet and append a version |
+| `DELETE /api/snippets/{id}` | Owner or workspace editor | Delete snippet and its version history |
+| `GET /api/snippets/{id}/versions` | Owner or workspace editor | Read immutable version snapshots |
+| `POST /api/snippets/{id}/versions/{version}/restore` | Owner or workspace editor | Restore a snapshot as a new version |
 | `POST /api/snippets/{id}/favorite` | Signed in | Favorite a snippet; send `X-Snippet-Password` if protected |
 | `DELETE /api/snippets/{id}/favorite` | Signed in | Remove a snippet from favorites |
 | `POST /api/snippets/{id}/rotate-link` | Owner | Replace the share ID and invalidate the previous link |
@@ -162,12 +178,14 @@ Snippet create/update JSON:
 ## Security and operational limits
 
 - Sessions live in Redis with a 24-hour expiry and are revoked on logout. Account and snippet passwords use BCrypt; no plaintext password is stored.
+- Password changes and account deletion require the current password. Changing a password or revoking all sessions invalidates every session token. Account deletion is blocked until every owned workspace is deleted or its ownership transferred; snippets in other members' workspaces are retained and attributed to the workspace owner.
+- Workspace membership is required to read workspace snippets. Owners control membership and ownership; editors can manage workspace snippets; viewers can read. Removing a member revokes access immediately. Deleting a workspace permanently deletes its snippets and associated history/favorites.
 - Authenticated access is enforced by Spring Security. Private snippets and owner-only endpoints return not-found for non-owners to avoid confirming private IDs.
 - Snippet bodies are rendered as text in React and served as `text/plain` from the raw endpoint; pasted markup is never inserted as HTML.
 - Redis implements a 60-second per-IP limit (12 auth requests, 30 writes, and 180 reads) and a shared short-lived search cache. Tomcat honors forwarded client IP headers only when the immediate peer matches `TRUSTED_PROXY_REGEX`; the default trusts loopback only. Set this to a narrowly scoped Java regular expression matching only your proxy addresses, block direct public access to the API when behind a proxy, and ensure the proxy overwrites client-supplied forwarding headers. Never use a pattern that trusts arbitrary peers.
 - PostgreSQL is the durable store; Redis stores sessions, the short-lived cache, and rate-limit counters. Search uses PostgreSQL's `simple` text-search configuration with a stored generated vector and GIN index; Flyway's V2 migration computes vectors for existing rows. Prometheus metrics are authenticated by the application and should be scraped only on a trusted network.
 - Back up PostgreSQL regularly and keep backups outside the database host. For a Compose deployment, create a custom-format dump with `cmd.exe /c "docker compose exec -T postgres pg_dump -U snippets -d snippets --format=custom > snippets.dump"`; restore to an empty database with `cmd.exe /c "docker compose exec -T postgres pg_restore -U snippets -d snippets --clean --if-exists < snippets.dump"`. Test restores periodically. This is guidance, not an automated backup or a guarantee of production readiness.
-- Expired snippets are filtered out of reads and search; this MVP does not automatically purge their database rows.
+- Expired snippets are filtered out of reads and search and are automatically deleted by a scheduled PostgreSQL cleanup. Each run deletes a configurable number of bounded batches (defaults: 500 rows per batch and at most 20 batches per run); dependent versions, tags, and favorites are deleted by foreign-key cascades. Configure `SNIPPET_CLEANUP_INTERVAL`, `SNIPPET_CLEANUP_BATCH_SIZE`, and `SNIPPET_CLEANUP_MAX_BATCHES` if needed.
 - Local application defaults are not a production deployment recipe. Use HTTPS, managed database/Redis credentials, network controls, backups, monitoring, and an appropriately configured proxy/server before exposing it publicly. The project does not claim production readiness or horizontal-scaling guarantees.
 
 ## Tests
@@ -182,3 +200,5 @@ npm run build
 ```
 
 The Java tests cover snippet creation/versioning, full-text query normalization, and input bounds. The frontend tests cover draft validation and UTF-8 content/password size limits. GitHub Actions runs backend verification and frontend tests/builds on pushes to `main` and feature branches and on pull requests.
+
+The backend integration tests run against real PostgreSQL and Redis. GitHub Actions provisions these through its existing service-container support. To run them locally, start the services configured in `compose.yaml` and set `RUN_INTEGRATION_TESTS=true` with the same `DATABASE_*` and `REDIS_*` settings used by the app before running `mvn test`. No Testcontainers dependency is used.
