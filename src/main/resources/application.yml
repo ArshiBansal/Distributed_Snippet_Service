@@ -52,6 +52,10 @@ spring:
       timeout: 2s
 
 app:
+  cleanup:
+    interval: ${SNIPPET_CLEANUP_INTERVAL:PT5M}
+    batch-size: ${SNIPPET_CLEANUP_BATCH_SIZE:500}
+    max-batches: ${SNIPPET_CLEANUP_MAX_BATCHES:20}
   session:
     ttl: 24h
   cors:

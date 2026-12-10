@@ -1,6 +1,7 @@
 package com.distributedsnippetservice.snippet;
 
 import com.distributedsnippetservice.account.Account;
+import com.distributedsnippetservice.workspace.Workspace;
 import jakarta.persistence.Column;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.ElementCollection;
@@ -28,6 +29,10 @@ public class Snippet {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "owner_id", nullable = false)
     private Account owner;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "workspace_id")
+    private Workspace workspace;
 
     @Column(nullable = false, length = 120)
     private String title;
@@ -71,8 +76,14 @@ public class Snippet {
 
     public Snippet(String id, Account owner, String title, String content, String language,
                    Visibility visibility, String passwordHash, Instant expiresAt, Instant now) {
+        this(id, owner, null, title, content, language, visibility, passwordHash, expiresAt, now);
+    }
+
+    public Snippet(String id, Account owner, Workspace workspace, String title, String content, String language,
+                   Visibility visibility, String passwordHash, Instant expiresAt, Instant now) {
         this.id = id;
         this.owner = owner;
+        this.workspace = workspace;
         this.title = title;
         this.content = content;
         this.language = language;
@@ -103,7 +114,7 @@ public class Snippet {
 
     public Snippet copyWithId(String newId) {
         Snippet copy = new Snippet(
-                newId, owner, title, content, language, visibility, passwordHash, expiresAt, createdAt);
+                newId, owner, workspace, title, content, language, visibility, passwordHash, expiresAt, createdAt);
         copy.updatedAt = updatedAt;
         copy.currentVersion = currentVersion;
         copy.replaceTags(tags);
@@ -112,6 +123,7 @@ public class Snippet {
 
     public String getId() { return id; }
     public Account getOwner() { return owner; }
+    public Workspace getWorkspace() { return workspace; }
     public String getTitle() { return title; }
     public String getContent() { return content; }
     public String getLanguage() { return language; }

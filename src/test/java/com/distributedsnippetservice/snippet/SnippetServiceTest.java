@@ -2,6 +2,8 @@ package com.distributedsnippetservice.snippet;
 
 import com.distributedsnippetservice.account.Account;
 import com.distributedsnippetservice.common.ApiException;
+import com.distributedsnippetservice.workspace.WorkspaceMemberRepository;
+import com.distributedsnippetservice.workspace.WorkspaceService;
 import jakarta.persistence.Version;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -32,6 +34,8 @@ class SnippetServiceTest {
     private SnippetVersionRepository versions;
     private SnippetFavoriteRepository favorites;
     private PasswordEncoder passwordEncoder;
+    private WorkspaceService workspaces;
+    private WorkspaceMemberRepository workspaceMembers;
     private SnippetService service;
 
     @BeforeEach
@@ -40,7 +44,9 @@ class SnippetServiceTest {
         versions = mock(SnippetVersionRepository.class);
         favorites = mock(SnippetFavoriteRepository.class);
         passwordEncoder = mock(PasswordEncoder.class);
-        service = new SnippetService(snippets, versions, favorites, passwordEncoder);
+        workspaces = mock(WorkspaceService.class);
+        workspaceMembers = mock(WorkspaceMemberRepository.class);
+        service = new SnippetService(snippets, versions, favorites, passwordEncoder, workspaces, workspaceMembers);
     }
 
     @Test
@@ -59,12 +65,13 @@ class SnippetServiceTest {
     @Test
     void updateKeepsPasswordAndExpiryWhenRequestedAndAddsVersion() {
         Account owner = new Account("owner", "encoded");
+        ReflectionTestUtils.setField(owner, "id", 1L);
         Snippet existing = new Snippet(
                 "0123456789abcdef0123456789abcdef", owner, "title", "first",
                 "plaintext", Visibility.PUBLIC, "$2a$hash", java.time.Instant.now().plusSeconds(3600),
                 java.time.Instant.now());
         existing.replaceTags(java.util.Set.of("existing-tag"));
-        when(snippets.findByIdAndOwner(existing.getId(), owner)).thenReturn(Optional.of(existing));
+        when(snippets.findById(existing.getId())).thenReturn(Optional.of(existing));
         when(passwordEncoder.encode("replacement")).thenReturn("$2a$new-hash");
 
         SnippetView updated = service.update(
@@ -81,10 +88,12 @@ class SnippetServiceTest {
     void updateRejectsExpiredSnippetsWithoutChangingThemAndHidesThemFromNonOwners() {
         Account owner = new Account("owner", "encoded");
         Account other = new Account("other", "encoded");
+        ReflectionTestUtils.setField(owner, "id", 1L);
+        ReflectionTestUtils.setField(other, "id", 2L);
         Snippet expired = new Snippet(
                 "0123456789abcdef0123456789abcdef", owner, "title", "original",
                 "plaintext", Visibility.PUBLIC, null, Instant.now().minusSeconds(1), Instant.now().minusSeconds(60));
-        when(snippets.findByIdAndOwner(expired.getId(), owner)).thenReturn(Optional.of(expired));
+        when(snippets.findById(expired.getId())).thenReturn(Optional.of(expired));
 
         ApiException ownerError = assertThrows(ApiException.class, () ->
                 service.update(expired.getId(), owner, request("replacement", null, 3600L, false)));
@@ -184,12 +193,13 @@ class SnippetServiceTest {
     @Test
     void restoringAnOlderVersionCreatesANewCurrentVersion() {
         Account owner = new Account("owner", "encoded");
+        ReflectionTestUtils.setField(owner, "id", 1L);
         String id = "0123456789abcdef0123456789abcdef";
         Snippet existing = new Snippet(
                 id, owner, "title", "latest", "java", Visibility.PUBLIC, null, null, Instant.now());
         SnippetVersion oldVersion = new SnippetVersion(
                 existing, 1, "older title", "older content", "kotlin", Visibility.UNLISTED, Instant.now());
-        when(snippets.findByIdAndOwner(id, owner)).thenReturn(Optional.of(existing));
+        when(snippets.findById(id)).thenReturn(Optional.of(existing));
         when(versions.findBySnippet_IdAndVersionNumber(id, 1)).thenReturn(Optional.of(oldVersion));
 
         SnippetView restored = service.restoreVersion(id, owner, 1);

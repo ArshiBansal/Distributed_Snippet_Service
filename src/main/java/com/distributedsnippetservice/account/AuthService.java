@@ -1,7 +1,11 @@
 package com.distributedsnippetservice.account;
 
 import com.distributedsnippetservice.common.ApiException;
+import com.distributedsnippetservice.snippet.SnippetRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -13,8 +17,11 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.List;
 
 @Service
 public class AuthService {
@@ -22,13 +29,15 @@ public class AuthService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final AccountRepository accounts;
+    private final SnippetRepository snippets;
     private final PasswordEncoder passwordEncoder;
     private final StringRedisTemplate redis;
     private final Duration sessionTtl;
 
-    public AuthService(AccountRepository accounts, PasswordEncoder passwordEncoder,
+    public AuthService(AccountRepository accounts, SnippetRepository snippets, PasswordEncoder passwordEncoder,
                        StringRedisTemplate redis, @Value("${app.session.ttl}") Duration sessionTtl) {
         this.accounts = accounts;
+        this.snippets = snippets;
         this.passwordEncoder = passwordEncoder;
         this.redis = redis;
         this.sessionTtl = sessionTtl;
@@ -77,6 +86,57 @@ public class AuthService {
         String token = bearerToken(authorizationHeader);
         if (token != null) {
             redis.delete(sessionKey(token));
+        }
+    }
+
+    @Transactional
+    public void changePassword(Account account, AuthRequests.PasswordChange change) {
+        validateBcryptPassword(change.newPassword());
+        verifyCurrentPassword(account, change.currentPassword());
+        account.changePasswordHash(passwordEncoder.encode(change.newPassword()));
+        accounts.save(account);
+        revokeAllSessions(account.getId());
+    }
+
+    @Transactional
+    public void deleteAccount(Account account, String password) {
+        verifyCurrentPassword(account, password);
+        if (accounts.countOwnedWorkspaces(account.getId()) > 0) {
+            throw ApiException.conflict("Transfer ownership or delete your workspaces before deleting this account.");
+        }
+        revokeAllSessions(account.getId());
+        snippets.transferWorkspaceSnippetsFromAccount(account.getId());
+        accounts.delete(account);
+    }
+
+    public void revokeAllSessions(Account account) {
+        revokeAllSessions(account.getId());
+    }
+
+    private void revokeAllSessions(Long accountId) {
+        byte[] expectedAccountId = accountId.toString().getBytes(StandardCharsets.UTF_8);
+        ScanOptions options = ScanOptions.scanOptions().match(SESSION_PREFIX + "*").count(500).build();
+        redis.execute((RedisCallback<Void>) connection -> {
+            List<byte[]> sessionKeys = new ArrayList<>();
+            try (Cursor<byte[]> cursor = connection.scan(options)) {
+                while (cursor.hasNext()) {
+                    byte[] key = cursor.next();
+                    if (Arrays.equals(connection.stringCommands().get(key), expectedAccountId)) {
+                        sessionKeys.add(key);
+                    }
+                }
+            }
+            for (int start = 0; start < sessionKeys.size(); start += 500) {
+                int end = Math.min(start + 500, sessionKeys.size());
+                connection.keyCommands().del(sessionKeys.subList(start, end).toArray(byte[][]::new));
+            }
+            return null;
+        });
+    }
+
+    private void verifyCurrentPassword(Account account, String password) {
+        if (password == null || !passwordEncoder.matches(password, account.getPasswordHash())) {
+            throw ApiException.unauthorized("Current password is incorrect.");
         }
     }
 

@@ -14,4 +14,13 @@ public final class AuthRequests {
             @NotBlank(message = "Password is required.")
             String password) {
     }
+
+    public record PasswordChange(
+            @NotBlank(message = "Current password is required.") String currentPassword,
+            @NotBlank(message = "New password is required.") String newPassword) {
+    }
+
+    public record PasswordConfirmation(
+            @NotBlank(message = "Password is required.") String password) {
+    }
 }

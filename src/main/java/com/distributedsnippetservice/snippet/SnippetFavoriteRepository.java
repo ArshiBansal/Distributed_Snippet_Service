@@ -23,8 +23,12 @@ public interface SnippetFavoriteRepository extends JpaRepository<SnippetFavorite
     @Query(value = """
         select f.snippet from SnippetFavorite f
         where f.account.id = :accountId
-          and (f.snippet.visibility <> com.distributedsnippetservice.snippet.Visibility.PRIVATE
-               or f.snippet.owner.id = :accountId)
+          and ((f.snippet.workspace is not null and exists (
+                   select m.id from WorkspaceMember m
+                   where m.workspace = f.snippet.workspace and m.account.id = :accountId))
+               or (f.snippet.workspace is null
+                   and (f.snippet.visibility <> com.distributedsnippetservice.snippet.Visibility.PRIVATE
+                        or f.snippet.owner.id = :accountId)))
           and (f.snippet.expiresAt is null or f.snippet.expiresAt > :now)
           and (:query = '' or lower(f.snippet.title) like concat(concat('%', lower(:query)), '%') escape '!'
                or lower(f.snippet.content) like concat(concat('%', lower(:query)), '%') escape '!'
@@ -34,8 +38,12 @@ public interface SnippetFavoriteRepository extends JpaRepository<SnippetFavorite
         """, countQuery = """
         select count(f) from SnippetFavorite f
         where f.account.id = :accountId
-          and (f.snippet.visibility <> com.distributedsnippetservice.snippet.Visibility.PRIVATE
-               or f.snippet.owner.id = :accountId)
+          and ((f.snippet.workspace is not null and exists (
+                   select m.id from WorkspaceMember m
+                   where m.workspace = f.snippet.workspace and m.account.id = :accountId))
+               or (f.snippet.workspace is null
+                   and (f.snippet.visibility <> com.distributedsnippetservice.snippet.Visibility.PRIVATE
+                        or f.snippet.owner.id = :accountId)))
           and (f.snippet.expiresAt is null or f.snippet.expiresAt > :now)
           and (:query = '' or lower(f.snippet.title) like concat(concat('%', lower(:query)), '%') escape '!'
                or lower(f.snippet.content) like concat(concat('%', lower(:query)), '%') escape '!'

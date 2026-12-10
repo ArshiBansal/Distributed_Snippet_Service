@@ -2,6 +2,10 @@ package com.distributedsnippetservice.snippet;
 
 import com.distributedsnippetservice.account.Account;
 import com.distributedsnippetservice.common.ApiException;
+import com.distributedsnippetservice.workspace.Workspace;
+import com.distributedsnippetservice.workspace.WorkspaceMemberRepository;
+import com.distributedsnippetservice.workspace.WorkspaceRole;
+import com.distributedsnippetservice.workspace.WorkspaceService;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
@@ -31,26 +35,43 @@ public class SnippetService {
     private final SnippetVersionRepository versions;
     private final SnippetFavoriteRepository favorites;
     private final PasswordEncoder passwordEncoder;
+    private final WorkspaceService workspaces;
+    private final WorkspaceMemberRepository workspaceMembers;
 
     public SnippetService(SnippetRepository snippets, SnippetVersionRepository versions,
                           SnippetFavoriteRepository favorites,
-                          PasswordEncoder passwordEncoder) {
+                          PasswordEncoder passwordEncoder, WorkspaceService workspaces,
+                          WorkspaceMemberRepository workspaceMembers) {
         this.snippets = snippets;
         this.versions = versions;
         this.favorites = favorites;
         this.passwordEncoder = passwordEncoder;
+        this.workspaces = workspaces;
+        this.workspaceMembers = workspaceMembers;
     }
 
     @Transactional
     @CacheEvict(cacheNames = "public-snippets", allEntries = true)
     public SnippetView create(Account owner, SnippetRequest request) {
+        return createInternal(owner, null, request);
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = "public-snippets", allEntries = true)
+    public SnippetView createInWorkspace(Account owner, Long workspaceId, SnippetRequest request) {
+        Workspace workspace = workspaces.requireEditor(owner, workspaceId);
+        return createInternal(owner, workspace, request);
+    }
+
+    private SnippetView createInternal(Account owner, Workspace workspace, SnippetRequest request) {
         Set<String> tags = validateRequest(request, false);
         Instant now = Instant.now();
         String id = UUID.randomUUID().toString().replace("-", "");
         String passwordHash = encodeOptionalPassword(request.password());
         Snippet snippet = new Snippet(
-                id, owner, request.title().trim(), request.content(), request.language(),
-                parseVisibility(request.visibility()), passwordHash, expirationFrom(request.expiresIn(), now), now);
+                id, owner, workspace, request.title().trim(), request.content(), request.language(),
+                workspace == null ? parseVisibility(request.visibility()) : Visibility.PRIVATE,
+                passwordHash, expirationFrom(request.expiresIn(), now), now);
         snippet.replaceTags(tags);
         snippet = snippets.save(snippet);
         versions.save(new SnippetVersion(
@@ -71,6 +92,14 @@ public class SnippetService {
         return toPage(result, page, size);
     }
 
+    @Transactional(readOnly = true)
+    public SnippetPage searchWorkspace(Account viewer, Long workspaceId, String query, int page, int size) {
+        validateSearch(query, page, size);
+        workspaces.requireMember(viewer, workspaceId);
+        return toPage(snippets.searchWorkspace(
+                workspaceId, query.trim(), Instant.now(), pageRequest(page, size)), page, size);
+    }
+
     public boolean noUnexpiredExpiringPublicSnippets() {
         return !snippets.existsByVisibilityAndExpiresAtNotNullAndExpiresAtAfter(Visibility.PUBLIC, Instant.now());
     }
@@ -86,8 +115,10 @@ public class SnippetService {
     @Transactional(readOnly = true)
     public SnippetView get(String id, Account viewer, String password) {
         Snippet snippet = findActive(id);
-        boolean isOwner = isOwner(snippet, viewer);
-        if (snippet.getVisibility() == Visibility.PRIVATE && !isOwner) {
+        boolean isOwner = canEdit(snippet, viewer);
+        if (snippet.getWorkspace() != null) {
+            requireWorkspaceMember(snippet, viewer);
+        } else if (snippet.getVisibility() == Visibility.PRIVATE && !isOwner) {
             throw ApiException.notFound();
         }
         verifyPassword(snippet, password, isOwner);
@@ -105,7 +136,8 @@ public class SnippetService {
     @CacheEvict(cacheNames = "public-snippets", allEntries = true)
     public SnippetView update(String id, Account owner, SnippetRequest request) {
         Set<String> tags = validateRequest(request, true);
-        Snippet snippet = snippets.findByIdAndOwner(id, owner).orElseThrow(ApiException::notFound);
+        Snippet snippet = snippets.findById(id).orElseThrow(ApiException::notFound);
+        requireCanEdit(snippet, owner);
         ensureActive(snippet);
         Instant now = Instant.now();
         String passwordHash = request.clearPassword()
@@ -118,7 +150,8 @@ public class SnippetService {
                 : expirationFrom(request.expiresIn(), now);
         snippet.update(
                 request.title().trim(), request.content(), request.language(),
-                parseVisibility(request.visibility()), passwordHash, expiresAt, now);
+                snippet.getWorkspace() == null ? parseVisibility(request.visibility()) : Visibility.PRIVATE,
+                passwordHash, expiresAt, now);
         if (request.tags() != null) {
             snippet.replaceTags(tags);
         }
@@ -133,7 +166,8 @@ public class SnippetService {
     @Transactional
     @CacheEvict(cacheNames = "public-snippets", allEntries = true)
     public SnippetView restoreVersion(String id, Account owner, int versionNumber) {
-        Snippet current = snippets.findByIdAndOwner(id, owner).orElseThrow(ApiException::notFound);
+        Snippet current = snippets.findById(id).orElseThrow(ApiException::notFound);
+        requireCanEdit(current, owner);
         ensureActive(current);
         SnippetVersion version = versions.findBySnippet_IdAndVersionNumber(id, versionNumber)
                 .orElseThrow(ApiException::notFound);
@@ -182,8 +216,10 @@ public class SnippetService {
     @Transactional
     public FavoriteState setFavorite(String id, Account owner, String password, boolean favorite) {
         Snippet snippet = findActive(id);
-        boolean isOwner = isOwner(snippet, owner);
-        if (snippet.getVisibility() == Visibility.PRIVATE && !isOwner) {
+        boolean isOwner = canEdit(snippet, owner);
+        if (snippet.getWorkspace() != null) {
+            requireWorkspaceMember(snippet, owner);
+        } else if (snippet.getVisibility() == Visibility.PRIVATE && !isOwner) {
             throw ApiException.notFound();
         }
         verifyPassword(snippet, password, isOwner);
@@ -199,16 +235,15 @@ public class SnippetService {
     @Transactional
     @CacheEvict(cacheNames = "public-snippets", allEntries = true)
     public void delete(String id, Account owner) {
-        Snippet snippet = snippets.findByIdAndOwner(id, owner).orElseThrow(ApiException::notFound);
+        Snippet snippet = snippets.findById(id).orElseThrow(ApiException::notFound);
+        requireCanEdit(snippet, owner);
         snippets.delete(snippet);
     }
 
     @Transactional(readOnly = true)
     public List<SnippetVersionView> history(String id, Account owner) {
         Snippet snippet = findActive(id);
-        if (!isOwner(snippet, owner)) {
-            throw ApiException.notFound();
-        }
+        requireCanEdit(snippet, owner);
         return versions.findBySnippet_IdOrderByVersionNumberDesc(id).stream()
                 .map(SnippetVersionView::from)
                 .toList();
@@ -238,8 +273,37 @@ public class SnippetService {
         }
     }
 
-    private static boolean isOwner(Snippet snippet, Account viewer) {
+    private boolean canEdit(Snippet snippet, Account viewer) {
+        if (viewer == null || viewer.getId() == null) {
+            return false;
+        }
+        if (snippet.getWorkspace() != null) {
+            return workspaceMembers.findRole(snippet.getWorkspace().getId(), viewer.getId())
+                    .map(role -> role != WorkspaceRole.VIEWER)
+                    .orElse(false);
+        }
         return viewer != null && snippet.getOwner().getId().equals(viewer.getId());
+    }
+
+    private void requireWorkspaceMember(Snippet snippet, Account viewer) {
+        if (viewer == null || workspaceMembers.findByWorkspace_IdAndAccount_Id(
+                snippet.getWorkspace().getId(), viewer.getId()).isEmpty()) {
+            throw ApiException.notFound();
+        }
+    }
+
+    private void requireCanEdit(Snippet snippet, Account actor) {
+        if (snippet.getWorkspace() == null) {
+            if (!canEdit(snippet, actor)) {
+                throw ApiException.notFound();
+            }
+            return;
+        }
+        WorkspaceRole role = workspaceMembers.findRole(snippet.getWorkspace().getId(), actor.getId())
+                .orElseThrow(ApiException::notFound);
+        if (role == WorkspaceRole.VIEWER) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Editor access is required for this workspace.");
+        }
     }
 
     private Set<String> validateRequest(SnippetRequest request, boolean allowKeepExpiration) {

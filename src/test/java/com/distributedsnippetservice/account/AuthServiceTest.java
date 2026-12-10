@@ -1,6 +1,7 @@
 package com.distributedsnippetservice.account;
 
 import com.distributedsnippetservice.common.ApiException;
+import com.distributedsnippetservice.snippet.SnippetRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -21,6 +22,7 @@ import static org.mockito.Mockito.when;
 
 class AuthServiceTest {
     private AccountRepository accounts;
+    private SnippetRepository snippets;
     private PasswordEncoder passwordEncoder;
     private StringRedisTemplate redis;
     private AuthService service;
@@ -28,9 +30,10 @@ class AuthServiceTest {
     @BeforeEach
     void setUp() {
         accounts = mock(AccountRepository.class);
+        snippets = mock(SnippetRepository.class);
         passwordEncoder = mock(PasswordEncoder.class);
         redis = mock(StringRedisTemplate.class);
-        service = new AuthService(accounts, passwordEncoder, redis, Duration.ofHours(1));
+        service = new AuthService(accounts, snippets, passwordEncoder, redis, Duration.ofHours(1));
     }
 
     @Test
@@ -63,5 +66,32 @@ class AuthServiceTest {
         assertEquals(Long.valueOf(1L), response.user().id());
         assertEquals("alice", response.user().username());
         verify(passwordEncoder).encode(password);
+    }
+
+    @Test
+    void rejectsPasswordChangesWhenTheCurrentPasswordIsWrong() {
+        Account account = new Account("alice", "encoded-current");
+        when(passwordEncoder.matches("wrong-password", "encoded-current")).thenReturn(false);
+
+        ApiException error = assertThrows(ApiException.class, () ->
+                service.changePassword(account,
+                        new AuthRequests.PasswordChange("wrong-password", "replacement-password")));
+
+        assertEquals(HttpStatus.UNAUTHORIZED, error.getStatus());
+        verify(accounts, never()).save(any(Account.class));
+    }
+
+    @Test
+    void preventsDeletingAnAccountThatStillOwnsWorkspaces() {
+        Account account = new Account("alice", "encoded-current");
+        ReflectionTestUtils.setField(account, "id", 1L);
+        when(passwordEncoder.matches("correct-password", "encoded-current")).thenReturn(true);
+        when(accounts.countOwnedWorkspaces(1L)).thenReturn(1L);
+
+        ApiException error = assertThrows(ApiException.class, () ->
+                service.deleteAccount(account, "correct-password"));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        verify(accounts, never()).delete(account);
     }
 }
