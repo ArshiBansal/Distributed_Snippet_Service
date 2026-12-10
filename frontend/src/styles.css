@@ -21,6 +21,11 @@ body {
 }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 3px;
+}
+button:disabled { cursor: wait; opacity: .65; }
 .topbar {
   height: 74px;
   border-bottom: 1px solid rgba(147, 164, 179, .13);
@@ -101,7 +106,7 @@ input::placeholder, textarea::placeholder { color: #5d6a77; }
 .form-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid rgba(133, 151, 166, .14); padding-top: 16px; }
 .size-note { color: #71808d; font: 10px var(--mono); }
 .button-row { display: flex; align-items: center; gap: 8px; }
-.button { padding: 9px 13px; border: 1px solid transparent; border-radius: 6px; font-size: 11px; font-weight: 600; transition: background .15s, border .15s, color .15s; }
+.button { min-height: 40px; padding: 9px 13px; border: 1px solid transparent; border-radius: 6px; font-size: 11px; font-weight: 600; transition: background .15s, border .15s, color .15s; }
 .button-primary { color: #182116; background: var(--lime); }
 .button-primary:hover { background: #d0f49c; }
 .button-primary span { margin-left: 10px; font-size: 15px; font-weight: 400; }
@@ -193,6 +198,23 @@ footer { display: flex; justify-content: space-between; padding: 34px 0 28px; co
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
 .library-scopes { display: flex; gap: 10px; }
+.workspace-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; margin: 0 0 12px; }
+.workspace-controls select { min-width: 0; height: 38px; }
+.team-dialog { width: min(620px, 100%); }
+.settings-dialog { width: min(520px, 100%); }
+.settings-dialog form { display: grid; }
+.settings-section { margin-top: 20px; padding-top: 17px; border-top: 1px solid var(--line); }
+.settings-section h3 { margin: 0 0 8px; color: #e0c398; font-size: 13px; }
+.settings-section .dialog-copy { margin-bottom: 12px; }
+.inline-form { margin: 17px 0; }
+.inline-form .button-row { align-items: stretch; }
+.inline-form .button-row input { min-width: 0; }
+.member-list { max-height: 280px; overflow-y: auto; margin: 15px 0; border-top: 1px solid var(--line); }
+.member-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(133, 151, 166, .12); }
+.member-row > span { min-width: 70px; display: grid; gap: 4px; font-size: 11px; overflow-wrap: anywhere; }
+.member-row small { color: var(--muted); font-size: 10px; }
+.member-row .button-row select { width: auto; height: 36px; }
+.danger-text { color: #e99a96; }
 .field-hint { display: block; margin: -8px 0 8px; color: #74818b; font-size: 10px; }
 .snippet-tag-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .snippet-tag { padding: 3px 6px; border: 1px solid #334239; border-radius: 999px; color: #b6d59f; background: #202c27; font: 9px var(--mono); }
@@ -218,5 +240,23 @@ footer { display: flex; justify-content: space-between; padding: 34px 0 28px; co
 .version-entry { align-items: center; }
 .version-entry .button-row { gap: 12px; }
 @media (max-width: 580px) {
+  .diff-columns { grid-template-columns: 1fr;     .top-actions { gap: 7px; }
+    .top-actions .button { padding: 8px; font-size: 10px; }
+    .workspace-controls { grid-template-columns: 1fr; }
+    .workspace-controls .text-button { justify-self: start; }
+    .inline-form .button-row { flex-wrap: wrap; }
+    .member-row { align-items: flex-start; flex-direction: column; }
+    .member-row .button-row { width: 100%; flex-wrap: wrap; }
+    .member-row .button-row select { flex: 1; }
+    .form-footer { flex-wrap: wrap; }
+    .button-row { flex-wrap: wrap; }
   .diff-columns { grid-template-columns: 1fr; }
+  @media (max-width: 360px) {
+    .page { padding: 0 10px; }
+    .topbar { padding: 0 10px; }
+    .brand { gap: 6px; font-size: 16px; }
+    .brand-mark { width: 30px; height: 30px; }
+    .editor-panel { padding-right: 11px; padding-left: 11px; }
+    .button { padding-right: 8px; padding-left: 8px; }
+  }
 }

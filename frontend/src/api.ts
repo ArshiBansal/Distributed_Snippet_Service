@@ -1,4 +1,6 @@
-import type { Account, Snippet, SnippetDraft, SnippetPage, SnippetVersion } from "./types";
+import type {
+  Account, Snippet, SnippetDraft, SnippetPage, SnippetVersion, Workspace, WorkspaceMember, WorkspaceRole,
+} from "./types";
 
 const TOKEN_KEY = "snippet-session";
 
@@ -50,10 +52,22 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
-  list: (scope: "public" | "mine" | "favorites", query: string, page: number) => {
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>("/auth/password", {
+      method: "PUT",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  revokeSessions: () => request<{ ok: boolean }>("/auth/sessions/revoke", { method: "POST" }),
+  deleteAccount: (password: string) =>
+    request<void>("/auth/me", { method: "DELETE", body: JSON.stringify({ password }) }),
+  list: (scope: "public" | "mine" | "favorites" | "workspace", query: string, page: number, workspaceId?: number) => {
     const params = new URLSearchParams({ q: query, page: String(page), size: "10" });
+    if (scope === "workspace" && workspaceId === undefined) {
+      throw new ApiError("Choose a workspace before loading its snippets.", 400);
+    }
     const path = scope === "favorites" ? "/snippets/favorites"
-      : scope === "mine" ? "/snippets/mine" : "/snippets";
+      : scope === "mine" ? "/snippets/mine"
+        : scope === "workspace" ? `/workspaces/${workspaceId}/snippets` : "/snippets";
     return request<SnippetPage>(`${path}?${params}`);
   },
   get: (id: string, password?: string) =>
@@ -69,8 +83,9 @@ export const api = {
     if (!response.ok) throw new ApiError("Unable to load raw snippet.", response.status);
     return response.blob();
   },
-  save: (id: string | null, draft: SnippetDraft) =>
-    request<Snippet>(id ? `/snippets/${encodeURIComponent(id)}` : "/snippets", {
+  save: (id: string | null, draft: SnippetDraft, workspaceId?: number) =>
+    request<Snippet>(id ? `/snippets/${encodeURIComponent(id)}`
+      : workspaceId ? `/workspaces/${workspaceId}/snippets` : "/snippets", {
       method: id ? "PUT" : "POST",
       body: JSON.stringify({
         title: draft.title,
@@ -97,4 +112,25 @@ export const api = {
     }),
   unfavorite: (id: string) =>
     request<{ favorite: boolean }>(`/snippets/${encodeURIComponent(id)}/favorite`, { method: "DELETE" }),
+  workspaces: () => request<Workspace[]>("/workspaces"),
+  createWorkspace: (name: string) =>
+    request<Workspace>("/workspaces", { method: "POST", body: JSON.stringify({ name }) }),
+  workspaceMembers: (workspaceId: number) =>
+    request<WorkspaceMember[]>(`/workspaces/${workspaceId}/members`),
+  inviteWorkspaceMember: (workspaceId: number, username: string, role: WorkspaceRole) =>
+    request<WorkspaceMember>(`/workspaces/${workspaceId}/members`, {
+      method: "POST", body: JSON.stringify({ username, role }),
+    }),
+  updateWorkspaceMember: (workspaceId: number, member: WorkspaceMember, role: WorkspaceRole) =>
+    request<WorkspaceMember>(`/workspaces/${workspaceId}/members/${member.accountId}`, {
+      method: "PUT", body: JSON.stringify({ username: member.username, role }),
+    }),
+  removeWorkspaceMember: (workspaceId: number, member: WorkspaceMember) =>
+    request<void>(`/workspaces/${workspaceId}/members/${member.accountId}`, { method: "DELETE" }),
+  transferWorkspace: (workspaceId: number, accountId: number) =>
+    request<{ ok: boolean }>(`/workspaces/${workspaceId}/transfer`, {
+      method: "POST", body: JSON.stringify({ accountId }),
+    }),
+  deleteWorkspace: (workspaceId: number) =>
+    request<void>(`/workspaces/${workspaceId}`, { method: "DELETE" }),
 };

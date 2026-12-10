@@ -5,6 +5,21 @@ export interface Account {
   username: string;
 }
 
+export type WorkspaceRole = "OWNER" | "EDITOR" | "VIEWER";
+
+export interface Workspace {
+  id: number;
+  name: string;
+  role: WorkspaceRole;
+  owned: boolean;
+}
+
+export interface WorkspaceMember {
+  accountId: number;
+  username: string;
+  role: WorkspaceRole;
+}
+
 export interface SnippetSummary {
   id: string;
   title: string;

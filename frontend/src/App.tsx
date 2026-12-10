@@ -5,7 +5,9 @@ import { pageAfterDeletingItem } from "./pagination";
 import { validateDraft } from "./validation";
 import { DiffView } from "./DiffView";
 import { SyntaxCode } from "./SyntaxCode";
-import type { Account, Snippet, SnippetDraft, SnippetSummary, SnippetVersion, Visibility } from "./types";
+import { AccountSettings } from "./AccountSettings";
+import { WorkspaceControls } from "./WorkspaceControls";
+import type { Account, Snippet, SnippetDraft, SnippetSummary, SnippetVersion, Visibility, Workspace } from "./types";
 
 const blankDraft = (): SnippetDraft => ({
   title: "",
@@ -37,13 +39,19 @@ function App() {
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [authMessage, setAuthMessage] = useState("");
   const [sessionMessage, setSessionMessage] = useState("");
-  const [scope, setScope] = useState<"public" | "mine" | "favorites">("public");
+  const [scope, setScope] = useState<"public" | "mine" | "favorites" | "workspace">("public");
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<number | null>(null);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<SnippetSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [listError, setListError] = useState("");
+  const [saveLoading, setSaveLoading] = useState(false);
   const [draft, setDraft] = useState<SnippetDraft>(blankDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingHadPassword, setEditingHadPassword] = useState(false);
@@ -67,19 +75,49 @@ function App() {
     const requestId = ++latestListRequest.current;
     setLoading(true);
     try {
-      const result = await api.list(scope, query, page);
+      const result = await api.list(scope, query, page, selectedWorkspaceId ?? undefined);
       if (requestId !== latestListRequest.current) return;
       setItems(result.items);
       setTotal(result.total);
+      setListError("");
     } catch (error) {
       if (requestId !== latestListRequest.current) return;
       setItems([]);
       setTotal(0);
-      setFormMessage(error instanceof Error ? error.message : "Could not load snippets.");
+      setListError(error instanceof Error ? error.message : "Could not load snippets.");
     } finally {
       if (requestId === latestListRequest.current) setLoading(false);
     }
-  }, [scope, query, page]);
+  }, [scope, query, page, selectedWorkspaceId]);
+
+  const refreshWorkspaces = useCallback(async (selectId?: number) => {
+    const result = await api.workspaces();
+    setWorkspaces(result);
+    setWorkspaceError("");
+    if (selectId !== undefined) setSelectedWorkspaceId(selectId);
+    else if (selectedWorkspaceId !== null && !result.some((workspace) => workspace.id === selectedWorkspaceId)) {
+      setSelectedWorkspaceId(null);
+      setScope((current) => current === "workspace" ? "mine" : current);
+    }
+  }, [selectedWorkspaceId]);
+
+  useEffect(() => {
+    if (!account) {
+      setWorkspaces([]);
+      setSelectedWorkspaceId(null);
+      setScope((current) => current === "workspace" ? "public" : current);
+      return;
+    }
+    let active = true;
+    api.workspaces().then((result) => {
+      if (!active) return;
+      setWorkspaces(result);
+      setWorkspaceError("");
+    }).catch((error: unknown) => {
+      if (active) setWorkspaceError(error instanceof Error ? error.message : "Could not load workspaces.");
+    });
+    return () => { active = false; };
+  }, [account]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -149,11 +187,23 @@ function App() {
     }
     saveToken(null);
     setAccount(null);
+    setSelectedWorkspaceId(null);
     setSessionMessage("");
     setScope("public");
     setSelected(null);
     resetEditor();
     if (warning) setFormMessage(warning);
+  }
+
+  function finishAccountSession(message: string) {
+    saveToken(null);
+    setAccount(null);
+    setSelectedWorkspaceId(null);
+    setScope("public");
+    setSelected(null);
+    setAccountSettingsOpen(false);
+    setSessionMessage(message);
+    resetEditor();
   }
 
   function resetEditor() {
@@ -197,6 +247,26 @@ function App() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!authOpen && !passwordTarget && !selected) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusTimer = window.setTimeout(() => {
+      document.querySelector<HTMLElement>(".modal-backdrop [role='dialog'] input, .modal-backdrop [role='dialog'] button")?.focus();
+    }, 0);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (passwordTarget) setPasswordTarget(null);
+      else if (selected) setSelected(null);
+      else if (authOpen) setAuthOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", handleKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [authOpen, passwordTarget, selected]);
+
   async function saveSnippet(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!account) {
@@ -210,10 +280,11 @@ function App() {
       setFormMessage(error);
       return;
     }
+    setSaveLoading(true);
     try {
-      const saved = await api.save(editingId, draft);
+      const saved = await api.save(editingId, draft, selectedWorkspaceId ?? undefined);
       resetEditor();
-      setScope("mine");
+      setScope(selectedWorkspaceId === null ? "mine" : "workspace");
       setPage(1);
       setQuery("");
       setSearchInput("");
@@ -229,6 +300,8 @@ function App() {
       } else {
         setFormMessage(saveError instanceof Error ? saveError.message : "Unable to save snippet.");
       }
+    } finally {
+      setSaveLoading(false);
     }
   }
 
@@ -399,6 +472,17 @@ function App() {
     setQuery(searchInput.trim());
   }
 
+  function selectWorkspace(workspaceId: number | null) {
+    setSelectedWorkspaceId(workspaceId);
+    setScope(workspaceId === null ? "mine" : "workspace");
+    setPage(1);
+    setQuery("");
+    setSearchInput("");
+  }
+
+  const selectedWorkspace = workspaces.find((workspace) => workspace.id === selectedWorkspaceId) ?? null;
+  const workspaceCanWrite = selectedWorkspace?.role !== "VIEWER";
+
   return (
     <>
       <header className="topbar">
@@ -408,8 +492,11 @@ function App() {
         <div className="top-actions">
           <span className="account-label">{account ? `Signed in as ${account.username}` : "Not signed in"}</span>
           {account
-            ? <button className="button button-quiet" onClick={() => void signOut()}>Sign out</button>
-            : <button className="button button-quiet" onClick={() => { setAuthMode("login"); setAuthOpen(true); }}>Sign in</button>}
+            ? <>
+              <button className="button button-quiet" type="button" onClick={() => setAccountSettingsOpen(true)}>Account settings</button>
+              <button className="button button-quiet" type="button" onClick={() => void signOut()}>Sign out</button>
+            </>
+            : <button className="button button-quiet" type="button" onClick={() => { setAuthMode("login"); setAuthOpen(true); }}>Sign in</button>}
         </div>
       </header>
 
@@ -430,7 +517,7 @@ function App() {
               <div><p className="eyebrow">YOUR WORKSPACE</p><h2>{isEditing ? "Edit snippet" : "New snippet"}</h2></div>
               {isEditing && <span className="version-label">NEW VERSION</span>}
             </div>
-            <form onSubmit={saveSnippet}>
+            <form onSubmit={saveSnippet} aria-busy={saveLoading}>
               <label className="field-label" htmlFor="snippet-title">Title</label>
               <input id="snippet-title" maxLength={120} value={draft.title} placeholder="A useful little function"
                 onChange={(event) => updateDraft("title", event.target.value)} required />
@@ -447,7 +534,7 @@ function App() {
                 <div className="line-count" aria-hidden="true">
                   {Array.from({ length: Math.max(1, draft.content.split("\n").length) }, (_, index) => index + 1).join("\n")}
                 </div>
-                <textarea value={draft.content} spellCheck={false} autoCapitalize="off" autoComplete="off"
+                <textarea aria-label="Snippet content" value={draft.content} spellCheck={false} autoCapitalize="off" autoComplete="off"
                   placeholder="// Paste or write your snippet here…"
                   onChange={(event) => updateDraft("content", event.target.value)} required />
               </div>
@@ -486,9 +573,14 @@ function App() {
                 <span className="size-note">{new TextEncoder().encode(draft.content).length.toLocaleString()} / 100,000 bytes</span>
                 <div className="button-row">
                   {isEditing && <button className="button button-quiet" type="button" onClick={resetEditor}>Cancel edit</button>}
-                  <button className="button button-primary" type="submit">{isEditing ? "Save version" : "Create snippet"} <span aria-hidden="true">↗</span></button>
+                  <button className="button button-primary" type="submit" disabled={saveLoading || (!isEditing && !workspaceCanWrite)}>
+                    {saveLoading ? "Saving…" : isEditing ? "Save version" : selectedWorkspace ? "Save to workspace" : "Create snippet"}
+                    <span aria-hidden="true">↗</span>
+                  </button>
                 </div>
               </div>
+              {!isEditing && selectedWorkspace?.role === "VIEWER" &&
+                <p className="field-hint" role="status">Viewer access is read-only. Choose an editor workspace or personal snippets to create a snippet.</p>}
               {formMessage && <p className="notice" role="status">{formMessage}</p>}
               {conflictLatest && <section className="conflict-panel" aria-label="Concurrent edit conflict">
                 <h3>Review the other update</h3>
@@ -509,27 +601,44 @@ function App() {
             <section className="panel library-panel">
               <div className="library-heading">
                 <div><p className="eyebrow">THE LIBRARY</p><h2>
-                  {scope === "mine" ? "My snippets" : scope === "favorites" ? "Favorites" : "Public snippets"}
+                  {scope === "workspace" ? selectedWorkspace?.name ?? "Team snippets"
+                    : scope === "mine" ? "My snippets" : scope === "favorites" ? "Favorites" : "Public snippets"}
                 </h2></div>
                 {account && <div className="library-scopes">
-                  <button className="text-button" onClick={() => { setScope(scope === "mine" ? "public" : "mine"); setPage(1); }}>
+                  <button className="text-button" onClick={() => {
+                    setSelectedWorkspaceId(null);
+                    setScope(scope === "mine" ? "public" : "mine");
+                    setPage(1);
+                  }}>
                     {scope === "mine" ? "Public" : "Mine"}
                   </button>
-                  <button className="text-button" onClick={() => { setScope("favorites"); setPage(1); }}>Favorites</button>
+                  <button className="text-button" onClick={() => {
+                    setSelectedWorkspaceId(null);
+                    setScope("favorites");
+                    setPage(1);
+                  }}>Favorites</button>
                 </div>}
               </div>
+              {account && <WorkspaceControls workspaces={workspaces} selectedId={selectedWorkspaceId}
+                onSelect={selectWorkspace} onRefresh={refreshWorkspaces} />}
+              {workspaceError && <p className="notice" role="alert">{workspaceError}
+                <button className="text-button" type="button" onClick={() => void refreshWorkspaces()}>Retry</button>
+              </p>}
               <form className="search-form" onSubmit={search}>
                 <label className="sr-only" htmlFor="search-query">Search snippets</label>
                 <input id="search-query" type="search" maxLength={100} value={searchInput}
                   placeholder="Search snippets…" onChange={(event) => setSearchInput(event.target.value)} />
                 <button type="submit" aria-label="Search">⌕</button>
               </form>
-              <div className="snippet-list" aria-live="polite">
-                {loading ? <p className="empty-state">Loading snippets…</p>
+              <div className="snippet-list" aria-live="polite" aria-busy={loading}>
+                {loading ? <p className="empty-state" role="status">Loading snippets…</p>
+                  : listError ? <div className="empty-state"><p role="alert">{listError}</p>
+                    <button className="text-button" type="button" onClick={() => void loadSnippets()}>Try again</button></div>
                   : items.length === 0 ? <p className="empty-state">
                     {scope === "mine" ? "You have not saved any snippets yet."
                       : scope === "favorites" ? "Save snippets with the star button and they will appear here."
-                        : "No public snippets yet. Your first one could be here."}
+                        : scope === "workspace" ? "This workspace has no snippets yet."
+                          : "No public snippets yet. Your first one could be here."}
                   </p>
                     : items.map((snippet) => (
                       <button className="snippet-card" key={snippet.id} onClick={() => void openSnippet(snippet.id)}>
@@ -550,9 +659,9 @@ function App() {
               <div className="list-footer">
                 <span>{total ? `${Math.min((page - 1) * 10 + items.length, total)} / ${total}` : "0 snippets"}</span>
                 <div className="pager">
-                  <button className="text-button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>←</button>
+                  <button className="text-button" type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>←</button>
                   <span>{page} / {pageCount}</span>
-                  <button className="text-button" disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>→</button>
+                  <button className="text-button" type="button" aria-label="Next page" disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>→</button>
                 </div>
               </div>
             </section>
@@ -591,6 +700,9 @@ function App() {
           </section>
         </div>
       )}
+
+      <AccountSettings open={accountSettingsOpen} onClose={() => setAccountSettingsOpen(false)}
+        onSessionEnded={finishAccountSession} />
 
       {passwordTarget && (
         <div className="modal-backdrop">
