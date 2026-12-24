@@ -24,7 +24,9 @@ This is a **proprietary, non-open-source project**. No permission to use, copy, 
 - PostgreSQL full-text search for public and owner snippet lists, backed by a generated search vector and GIN index.
 - Actuator health/readiness endpoints (readiness checks PostgreSQL and Redis) and Prometheus metrics for operations.
 - React UI for editing, browsing, tag search, favorites, conflict recovery, syntax-highlighted previews, version compare/restore, and sharing controls.
-- Shared team workspaces with owner/editor/viewer roles. Owners invite existing usernames and manage membership; editors can create, edit, and delete team snippets; viewers can read. Workspace snippets are not publicly listed or accessible outside their membership.
+- Shared team workspaces with owner/editor/viewer roles. Owners send seven-day invitations to existing usernames; invitees must accept before gaining access and may decline. Editors can create, edit, and delete team snippets; viewers can read. Workspace snippets are not publicly listed or accessible outside their membership.
+- A private invitation inbox and owner-only pending-invitation controls; invitations are delivered in-app with no external email provider.
+- A workspace activity feed showing workspace creation, invitation and membership changes, ownership transfers, and workspace snippet creation, edits, and deletion. Current members can read the 50 most recent events; entries remain until the workspace is deleted.
 - A scheduled, bounded cleanup removes expired snippets in batches; PostgreSQL cascades remove their versions, tags, and favorites.
 
 ## Project layout
@@ -38,6 +40,8 @@ frontend/src/                                 React application and client tests
 frontend/package.json                         Frontend dependency manifest
 compose.yaml                                  Local API, PostgreSQL, and Redis services
 Dockerfile                                    API container build
+openapi.yaml                                  Static OpenAPI 3.1 API contract
+DEPLOYMENT.md                                 Production deployment and operations guide
 pom.xml                                       Maven/Spring Boot dependency manifest
 .editorconfig                                 Shared editor formatting defaults
 .java-version                                 JDK version selector (21)
@@ -46,6 +50,7 @@ LICENSE                                       Proprietary rights notice
 ```
 
 For a guided explanation of the technologies, request flow, and key files, see [STACK_GUIDE.md](STACK_GUIDE.md).
+The machine-readable OpenAPI 3.1 contract is in [openapi.yaml](openapi.yaml); the deployment and operations procedures are in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 There is no `requirements.txt`: this project has no Python runtime or Python dependencies. `pom.xml` declares the backend dependencies, and `frontend/package.json` with the committed `frontend/package-lock.json` pins the frontend dependency tree. The CI frontend job uses `npm ci` to install the locked versions reproducibly.
 
@@ -124,6 +129,7 @@ All API routes are under `/api`. JSON request and response properties use camelC
 | --- | --- | --- |
 | `GET /api/health` | Public | Health check |
 | `GET /actuator/health` | Public | Dependency-aware health status |
+| `GET /actuator/health/liveness` | Public | Process liveness probe |
 | `GET /actuator/health/readiness` | Public | Readiness probe |
 | `GET /actuator/prometheus` | Signed in | Prometheus metrics |
 | `POST /api/auth/register` | Public | Register with `username` and `password` |
@@ -136,7 +142,14 @@ All API routes are under `/api`. JSON request and response properties use camelC
 | `GET /api/workspaces` | Signed in | List workspaces the account belongs to and its role |
 | `POST /api/workspaces` | Signed in | Create an owner-managed workspace |
 | `GET /api/workspaces/{id}/members` | Workspace member | List workspace members |
-| `POST /api/workspaces/{id}/members` | Workspace owner | Invite an existing username as editor or viewer |
+| `GET /api/workspaces/invitations` | Signed in | List up to 100 unexpired invitations for the current account |
+| `POST /api/workspaces/invitations/{invitationId}/accept` | Invited account | Accept a pending invitation and join the workspace |
+| `POST /api/workspaces/invitations/{invitationId}/decline` | Invited account | Decline a pending invitation |
+| `POST /api/workspaces/{id}/invitations` | Workspace owner | Invite an existing username as editor or viewer; expires after seven days |
+| `GET /api/workspaces/{id}/invitations` | Workspace owner | List pending invitations for the workspace |
+| `DELETE /api/workspaces/{id}/invitations/{invitationId}` | Workspace owner | Cancel a pending invitation |
+| `POST /api/workspaces/{id}/members` | Workspace owner | Deprecated compatibility alias for creating a pending invitation |
+| `GET /api/workspaces/{id}/activity` | Workspace member | List the 50 most recent workspace audit events |
 | `PUT /api/workspaces/{id}/members/{accountId}` | Workspace owner | Change a member's editor/viewer role |
 | `DELETE /api/workspaces/{id}/members/{accountId}` | Workspace owner | Remove a member |
 | `POST /api/workspaces/{id}/transfer` | Workspace owner | Transfer ownership to an existing member |
@@ -180,6 +193,8 @@ Snippet create/update JSON:
 - Sessions live in Redis with a 24-hour expiry and are revoked on logout. Account and snippet passwords use BCrypt; no plaintext password is stored.
 - Password changes and account deletion require the current password. Changing a password or revoking all sessions invalidates every session token. Account deletion is blocked until every owned workspace is deleted or its ownership transferred; snippets in other members' workspaces are retained and attributed to the workspace owner.
 - Workspace membership is required to read workspace snippets. Owners control membership and ownership; editors can manage workspace snippets; viewers can read. Removing a member revokes access immediately. Deleting a workspace permanently deletes its snippets and associated history/favorites.
+- Invitation creation, cancellation, acceptance, and decline are restricted to the workspace owner or the invited account as appropriate. Pending invitations reveal no workspace content and grant no access until accepted. Expired invitations are hidden from inboxes and cannot be accepted; accepting and declining are one-time actions.
+- Workspace activity is visible to current members only and contains account-name snapshots and action details, not snippet contents or passwords. It retains up to 50 entries in the API response but keeps the full history for the lifetime of the workspace; deleting the workspace cascades its invitations and activity history.
 - Authenticated access is enforced by Spring Security. Private snippets and owner-only endpoints return not-found for non-owners to avoid confirming private IDs.
 - Snippet bodies are rendered as text in React and served as `text/plain` from the raw endpoint; pasted markup is never inserted as HTML.
 - Redis implements a 60-second per-IP limit (12 auth requests, 30 writes, and 180 reads) and a shared short-lived search cache. Tomcat honors forwarded client IP headers only when the immediate peer matches `TRUSTED_PROXY_REGEX`; the default trusts loopback only. Set this to a narrowly scoped Java regular expression matching only your proxy addresses, block direct public access to the API when behind a proxy, and ensure the proxy overwrites client-supplied forwarding headers. Never use a pattern that trusts arbitrary peers.
@@ -199,6 +214,6 @@ npm test
 npm run build
 ```
 
-The Java tests cover snippet creation/versioning, full-text query normalization, and input bounds. The frontend tests cover draft validation and UTF-8 content/password size limits. GitHub Actions runs backend verification and frontend tests/builds on pushes to `main` and feature branches and on pull requests.
+The Java tests cover snippet creation/versioning, full-text query normalization, input bounds, HTTP authentication, workspace roles, and invitation authorization and expiry. The frontend tests cover draft validation, UTF-8 content/password size limits, snippet save workflows across personal and workspace contexts, and collaboration API requests. GitHub Actions runs backend verification and frontend tests/builds on pushes to `main` and feature branches and on pull requests.
 
 The backend integration tests run against real PostgreSQL and Redis. GitHub Actions provisions these through its existing service-container support. To run them locally, start the services configured in `compose.yaml` and set `RUN_INTEGRATION_TESTS=true` with the same `DATABASE_*` and `REDIS_*` settings used by the app before running `mvn test`. No Testcontainers dependency is used.

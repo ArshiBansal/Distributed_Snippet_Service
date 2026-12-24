@@ -41,7 +41,7 @@ For example, creating a snippet goes from the React form to the API client, then
 | `src/main/java/com/distributedsnippetservice/security/` | Session authentication and Redis-backed rate limiting. |
 | `src/main/java/com/distributedsnippetservice/config/` | Spring Security and Redis configuration. |
 | `src/main/resources/application.yml` | Runtime settings and environment-variable names. |
-| `src/main/resources/db/migration/` | Database schema history. V1 creates the original tables; V2 adds full-text search, V3 adds optimistic locking, V4 adds tags and favorites, and V5 adds shared workspaces. |
+| `src/main/resources/db/migration/` | Database schema history. V1 creates the original tables; V2 adds full-text search, V3 adds optimistic locking, V4 adds tags and favorites, V5 adds shared workspaces, and V6 adds workspace invitations and activity. |
 | `src/test/java/` and `frontend/src/*.test.ts` | Backend and frontend tests. |
 | `pom.xml` and `frontend/package.json` | Backend and frontend dependency declarations and frontend scripts. |
 | `compose.yaml` and `Dockerfile` | Local backing services and API container build. |
@@ -53,7 +53,7 @@ PostgreSQL is the source of truth for accounts, snippets, immutable snippet vers
 
 The V2 migration creates a stored `tsvector` from each snippet's title, content, and language, then adds a PostgreSQL GIN index. Public and owner-only searches use that vector. A blank search still lists all snippets that the caller is allowed to see.
 
-V3 adds the persistence version used to reject concurrent writes. V4 adds normalized snippet tags and account-scoped favorites. V5 adds workspaces and owner/editor/viewer memberships, and allows snippets to belong to a workspace. Workspace snippets are private to members; owners manage membership and ownership, editors manage snippets, and viewers are read-only. Link rotation creates a new snippet ID, copies its immutable history and tags, transfers favorites, then removes the old ID so the old shared link stops working.
+V3 adds the persistence version used to reject concurrent writes. V4 adds normalized snippet tags and account-scoped favorites. V5 adds workspaces and owner/editor/viewer memberships, and allows snippets to belong to a workspace. V6 adds invitations and activity events. Workspace invitations expire after seven days and grant no access until the intended account accepts; invitees can decline and owners can cancel. The in-app inbox has no external email integration. Activity entries are visible to current workspace members and are kept for the workspace's lifetime; workspace deletion cascades them. The API returns at most the 50 newest events, including membership/ownership changes and workspace snippet create/update/delete, without recording snippet content. Workspace snippets are private to members; owners manage membership and ownership, editors manage snippets, and viewers are read-only. Link rotation creates a new snippet ID, copies its immutable history and tags, transfers favorites, then removes the old ID so the old shared link stops working.
 
 Expired snippets are deleted by a scheduled bounded-batch job. Foreign-key cascades remove version snapshots, tags, and favorites. The cleanup interval and batch limits are configurable through `SNIPPET_CLEANUP_INTERVAL`, `SNIPPET_CLEANUP_BATCH_SIZE`, and `SNIPPET_CLEANUP_MAX_BATCHES`.
 
