@@ -24,7 +24,7 @@ describe("api.save", () => {
 
   beforeEach(() => {
     vi.stubGlobal("localStorage", { getItem: () => "session-token" });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("{}", {
       status: 200,
       headers: { "Content-Type": "application/json" },
     })));
