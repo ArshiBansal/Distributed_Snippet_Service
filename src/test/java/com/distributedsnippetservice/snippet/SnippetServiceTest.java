@@ -2,6 +2,7 @@ package com.distributedsnippetservice.snippet;
 
 import com.distributedsnippetservice.account.Account;
 import com.distributedsnippetservice.common.ApiException;
+import com.distributedsnippetservice.workspace.Workspace;
 import com.distributedsnippetservice.workspace.WorkspaceMemberRepository;
 import com.distributedsnippetservice.workspace.WorkspaceService;
 import jakarta.persistence.Version;
@@ -17,6 +18,7 @@ import java.time.Instant;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -241,6 +243,67 @@ class SnippetServiceTest {
 
         assertTrue(result.favorite());
         verify(favorites).save(any(SnippetFavorite.class));
+    }
+
+    @Test
+    void protectedFavoriteCanBeRemovedWithoutTheSnippetPassword() {
+        Account owner = new Account("owner", "encoded");
+        ReflectionTestUtils.setField(owner, "id", 1L);
+        String id = "0123456789abcdef0123456789abcdef";
+        Snippet snippet = new Snippet(
+                id, owner, "title", "content", "java", Visibility.PUBLIC, "$2a$hash", null, Instant.now());
+        SnippetFavorite existing = new SnippetFavorite(owner, snippet);
+        when(snippets.findById(id)).thenReturn(Optional.of(snippet));
+        when(favorites.findByAccount_IdAndSnippet_Id(1L, id)).thenReturn(Optional.of(existing));
+
+        FavoriteState result = service.setFavorite(id, owner, null, false);
+
+        assertFalse(result.favorite());
+        verify(favorites).delete(existing);
+        verify(passwordEncoder, never()).matches(anyString(), anyString());
+    }
+
+    @Test
+    void rejectsPublicVisibilityWhenCreatingAWorkspaceSnippet() {
+        Account owner = new Account("owner", "encoded");
+        ReflectionTestUtils.setField(owner, "id", 1L);
+        Workspace workspace = new Workspace("Team", owner);
+        ReflectionTestUtils.setField(workspace, "id", 7L);
+        when(workspaces.requireEditor(owner, 7L)).thenReturn(workspace);
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.createInWorkspace(owner, 7L,
+                        new SnippetRequest("Test", "content", "plaintext", "PUBLIC",
+                                null, null, false, false, null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        verify(snippets, never()).save(any(Snippet.class));
+    }
+
+    @Test
+    void rejectsPublicVisibilityWhenUpdatingAWorkspaceSnippet() {
+        Account editor = new Account("editor", "encoded");
+        ReflectionTestUtils.setField(editor, "id", 2L);
+        Account owner = new Account("owner", "encoded");
+        ReflectionTestUtils.setField(owner, "id", 1L);
+        Workspace workspace = new Workspace("Team", owner);
+        ReflectionTestUtils.setField(workspace, "id", 7L);
+        String id = "0123456789abcdef0123456789abcdef";
+        Snippet snippet = new Snippet(
+                id, owner, workspace, "title", "content", "plaintext",
+                Visibility.PRIVATE, null, null, Instant.now());
+        when(snippets.findById(id)).thenReturn(Optional.of(snippet));
+        when(workspaceMembers.findRole(workspace.getId(), 2L))
+                .thenReturn(Optional.of(com.distributedsnippetservice.workspace.WorkspaceRole.EDITOR));
+
+        ApiException error = assertThrows(ApiException.class,
+                () -> service.update(id, editor,
+                        new SnippetRequest("Test", "new content", "plaintext", "PUBLIC",
+                                null, null, true, false, null)));
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
+        assertEquals("content", snippet.getContent());
+        verify(snippets, never()).save(any(Snippet.class));
     }
 
     @Test

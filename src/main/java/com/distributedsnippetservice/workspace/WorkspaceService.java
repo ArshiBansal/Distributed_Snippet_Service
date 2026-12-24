@@ -7,19 +7,31 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 
 @Service
 public class WorkspaceService {
+    private static final Duration INVITATION_LIFETIME = Duration.ofDays(7);
+
     private final WorkspaceRepository workspaces;
     private final WorkspaceMemberRepository members;
     private final AccountRepository accounts;
+    private final WorkspaceInvitationRepository invitations;
+    private final WorkspaceActivityRepository activity;
 
     public WorkspaceService(
-            WorkspaceRepository workspaces, WorkspaceMemberRepository members, AccountRepository accounts) {
+            WorkspaceRepository workspaces,
+            WorkspaceMemberRepository members,
+            AccountRepository accounts,
+            WorkspaceInvitationRepository invitations,
+            WorkspaceActivityRepository activity) {
         this.workspaces = workspaces;
         this.members = members;
         this.accounts = accounts;
+        this.invitations = invitations;
+        this.activity = activity;
     }
 
     @Transactional
@@ -30,6 +42,7 @@ public class WorkspaceService {
         }
         Workspace workspace = workspaces.save(new Workspace(name, owner));
         members.save(new WorkspaceMember(workspace, owner, WorkspaceRole.OWNER));
+        recordActivity(owner, workspace, "created workspace \"" + name + "\"");
         return WorkspaceView.from(workspace, WorkspaceRole.OWNER, owner.getId());
     }
 
@@ -51,17 +64,95 @@ public class WorkspaceService {
     }
 
     @Transactional
-    public WorkspaceMemberView invite(Account actor, Long workspaceId, WorkspaceRequests.Member request) {
-        Workspace workspace = requireOwner(actor, workspaceId);
+    public WorkspaceInvitationView invite(Account actor, Long workspaceId, WorkspaceRequests.Member request) {
+        Workspace workspace = requireOwnerForUpdate(actor, workspaceId);
         if (request.role() == WorkspaceRole.OWNER) {
             throw ApiException.badRequest("Use ownership transfer to assign an owner.");
         }
         Account invitee = accounts.findByUsernameIgnoreCase(request.username().trim())
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Account not found."));
+        if (invitee.getId().equals(actor.getId())) {
+            throw ApiException.conflict("You are already a workspace member.");
+        }
         if (members.findByWorkspace_IdAndAccount_Id(workspaceId, invitee.getId()).isPresent()) {
             throw ApiException.conflict("That account is already a workspace member.");
         }
-        return WorkspaceMemberView.from(members.save(new WorkspaceMember(workspace, invitee, request.role())));
+        Instant now = Instant.now();
+        invitations.expireOldPending(
+                workspaceId, invitee.getId(), WorkspaceInvitationStatus.PENDING,
+                WorkspaceInvitationStatus.EXPIRED, now);
+        if (invitations.existsByWorkspace_IdAndInvitee_IdAndStatusAndExpiresAtAfter(
+                workspaceId, invitee.getId(), WorkspaceInvitationStatus.PENDING, now)) {
+            throw ApiException.conflict("That account already has a pending workspace invitation.");
+        }
+        WorkspaceInvitation invitation = invitations.save(new WorkspaceInvitation(
+                workspace, invitee, actor, request.role(), now, now.plus(INVITATION_LIFETIME)));
+        recordActivity(actor, workspace, "invited " + invitee.getUsername()
+                + " as " + request.role().name().toLowerCase(java.util.Locale.ROOT));
+        return WorkspaceInvitationView.from(invitation);
+    }
+
+    @Transactional(readOnly = true)
+    public List<WorkspaceInvitationView> pendingInvitations(Account invitee) {
+        return invitations.findTop100ByInvitee_IdAndStatusAndExpiresAtAfterOrderByCreatedAtDesc(
+                        invitee.getId(), WorkspaceInvitationStatus.PENDING, Instant.now())
+                .stream().map(WorkspaceInvitationView::from).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<WorkspaceInvitationView> workspaceInvitations(Account actor, Long workspaceId) {
+        requireOwner(actor, workspaceId);
+        return invitations.findByWorkspace_IdAndStatusAndExpiresAtAfterOrderByCreatedAtDesc(
+                        workspaceId, WorkspaceInvitationStatus.PENDING, Instant.now())
+                .stream().map(WorkspaceInvitationView::from).toList();
+    }
+
+    @Transactional
+    public void acceptInvitation(Account invitee, Long invitationId) {
+        WorkspaceInvitation invitation = pendingInvitationForInvitee(invitee, invitationId);
+        Workspace workspace = invitation.getWorkspace();
+        if (members.findByWorkspace_IdAndAccount_Id(workspace.getId(), invitee.getId()).isPresent()) {
+            throw ApiException.conflict("You are already a workspace member.");
+        }
+        Instant now = Instant.now();
+        members.save(new WorkspaceMember(workspace, invitee, invitation.getRole()));
+        invitation.respond(WorkspaceInvitationStatus.ACCEPTED, now);
+        recordActivity(invitee, workspace, "accepted the invitation to \"" + workspace.getName() + "\"");
+    }
+
+    @Transactional
+    public void declineInvitation(Account invitee, Long invitationId) {
+        WorkspaceInvitation invitation = pendingInvitationForInvitee(invitee, invitationId);
+        Instant now = Instant.now();
+        invitation.respond(WorkspaceInvitationStatus.DECLINED, now);
+        recordActivity(invitee, invitation.getWorkspace(),
+                "declined the invitation to \"" + invitation.getWorkspace().getName() + "\"");
+    }
+
+    @Transactional
+    public void cancelInvitation(Account actor, Long workspaceId, Long invitationId) {
+        Workspace workspace = requireOwnerForUpdate(actor, workspaceId);
+        WorkspaceInvitation invitation = invitations.findForWorkspaceUpdate(invitationId, workspaceId)
+                .orElseThrow(ApiException::notFound);
+        if (invitation.getStatus() != WorkspaceInvitationStatus.PENDING
+                || !invitation.getExpiresAt().isAfter(Instant.now())) {
+            throw ApiException.conflict("That invitation is no longer pending.");
+        }
+        invitation.respond(WorkspaceInvitationStatus.CANCELLED, Instant.now());
+        recordActivity(actor, workspace, "cancelled " + invitation.getInvitee().getUsername() + "'s invitation");
+    }
+
+    @Transactional(readOnly = true)
+    public List<WorkspaceActivityView> activity(Account viewer, Long workspaceId) {
+        requireMember(viewer, workspaceId);
+        return activity.findTop50ByWorkspace_IdOrderByCreatedAtDescIdDesc(workspaceId).stream()
+                .map(WorkspaceActivityView::from)
+                .toList();
+    }
+
+    @Transactional
+    public void recordSnippetActivity(Account actor, Workspace workspace, String action, String title) {
+        recordActivity(actor, workspace, action + " snippet \"" + title + "\"");
     }
 
     @Transactional
@@ -76,6 +167,10 @@ public class WorkspaceService {
         if (member.getRole() == WorkspaceRole.OWNER) {
             throw ApiException.badRequest("Transfer workspace ownership before changing the owner's role.");
         }
+        if (member.getRole() != request.role()) {
+            recordActivity(actor, member.getWorkspace(), "changed " + member.getAccount().getUsername()
+                    + "'s role to " + request.role().name().toLowerCase(java.util.Locale.ROOT));
+        }
         member.setRole(request.role());
         return WorkspaceMemberView.from(member);
     }
@@ -88,6 +183,7 @@ public class WorkspaceService {
         if (member.getRole() == WorkspaceRole.OWNER) {
             throw ApiException.badRequest("Transfer workspace ownership before removing its owner.");
         }
+        recordActivity(actor, member.getWorkspace(), "removed " + member.getAccount().getUsername());
         members.delete(member);
     }
 
@@ -101,6 +197,7 @@ public class WorkspaceService {
         current.setRole(WorkspaceRole.EDITOR);
         next.setRole(WorkspaceRole.OWNER);
         workspace.transferOwnership(next.getAccount());
+        recordActivity(actor, workspace, "transferred ownership to " + next.getAccount().getUsername());
     }
 
     @Transactional
@@ -132,5 +229,30 @@ public class WorkspaceService {
             throw ApiException.notFound("Workspace not found.");
         }
         return workspace;
+    }
+
+    private Workspace requireOwnerForUpdate(Account account, Long workspaceId) {
+        Workspace workspace = workspaces.findByIdForUpdate(workspaceId)
+                .orElseThrow(() -> ApiException.notFound("Workspace not found."));
+        if (!workspace.getOwner().getId().equals(account.getId())) {
+            throw ApiException.notFound("Workspace not found.");
+        }
+        return workspace;
+    }
+
+    private WorkspaceInvitation pendingInvitationForInvitee(Account invitee, Long invitationId) {
+        WorkspaceInvitation invitation = invitations.findForInviteeUpdate(invitationId, invitee.getId())
+                .orElseThrow(ApiException::notFound);
+        if (invitation.getStatus() != WorkspaceInvitationStatus.PENDING) {
+            throw ApiException.conflict("That invitation is no longer pending.");
+        }
+        if (!invitation.getExpiresAt().isAfter(Instant.now())) {
+            throw ApiException.conflict("That invitation has expired.");
+        }
+        return invitation;
+    }
+
+    private void recordActivity(Account actor, Workspace workspace, String details) {
+        activity.save(new WorkspaceActivity(workspace, actor, details, Instant.now()));
     }
 }

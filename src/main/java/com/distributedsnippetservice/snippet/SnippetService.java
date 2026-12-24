@@ -65,18 +65,25 @@ public class SnippetService {
 
     private SnippetView createInternal(Account owner, Workspace workspace, SnippetRequest request) {
         Set<String> tags = validateRequest(request, false);
+        Visibility visibility = parseVisibility(request.visibility());
+        if (workspace != null && visibility != Visibility.PRIVATE) {
+            throw ApiException.badRequest("Workspace snippets must be private.");
+        }
         Instant now = Instant.now();
         String id = UUID.randomUUID().toString().replace("-", "");
         String passwordHash = encodeOptionalPassword(request.password());
         Snippet snippet = new Snippet(
                 id, owner, workspace, request.title().trim(), request.content(), request.language(),
-                workspace == null ? parseVisibility(request.visibility()) : Visibility.PRIVATE,
+                workspace == null ? visibility : Visibility.PRIVATE,
                 passwordHash, expirationFrom(request.expiresIn(), now), now);
         snippet.replaceTags(tags);
         snippet = snippets.save(snippet);
         versions.save(new SnippetVersion(
                 snippet, 1, snippet.getTitle(), snippet.getContent(), snippet.getLanguage(),
                 snippet.getVisibility(), now));
+        if (workspace != null) {
+            workspaces.recordSnippetActivity(owner, workspace, "created", snippet.getTitle());
+        }
         return SnippetView.from(snippet, true, false);
     }
 
@@ -140,6 +147,16 @@ public class SnippetService {
         requireCanEdit(snippet, owner);
         ensureActive(snippet);
         Instant now = Instant.now();
+        Visibility visibility;
+        if (snippet.getWorkspace() == null) {
+            visibility = parseVisibility(request.visibility());
+        } else {
+            Visibility requestedVisibility = parseVisibility(request.visibility());
+            if (requestedVisibility != Visibility.PRIVATE) {
+                throw ApiException.badRequest("Workspace snippets must be private.");
+            }
+            visibility = Visibility.PRIVATE;
+        }
         String passwordHash = request.clearPassword()
                 ? null
                 : request.password() == null || request.password().isBlank()
@@ -150,7 +167,7 @@ public class SnippetService {
                 : expirationFrom(request.expiresIn(), now);
         snippet.update(
                 request.title().trim(), request.content(), request.language(),
-                snippet.getWorkspace() == null ? parseVisibility(request.visibility()) : Visibility.PRIVATE,
+                visibility,
                 passwordHash, expiresAt, now);
         if (request.tags() != null) {
             snippet.replaceTags(tags);
@@ -159,6 +176,9 @@ public class SnippetService {
         versions.save(new SnippetVersion(
                 snippet, snippet.getCurrentVersion(), snippet.getTitle(), snippet.getContent(),
                 snippet.getLanguage(), snippet.getVisibility(), now));
+        if (snippet.getWorkspace() != null) {
+            workspaces.recordSnippetActivity(owner, snippet.getWorkspace(), "updated", snippet.getTitle());
+        }
         boolean isFavorite = favorites.findByAccount_IdAndSnippet_Id(owner.getId(), id).isPresent();
         return SnippetView.from(snippet, true, isFavorite);
     }
@@ -222,7 +242,9 @@ public class SnippetService {
         } else if (snippet.getVisibility() == Visibility.PRIVATE && !isOwner) {
             throw ApiException.notFound();
         }
-        verifyPassword(snippet, password, isOwner);
+        if (favorite) {
+            verifyPassword(snippet, password, isOwner);
+        }
         var existing = favorites.findByAccount_IdAndSnippet_Id(owner.getId(), id);
         if (favorite && existing.isEmpty()) {
             favorites.save(new SnippetFavorite(owner, snippet));
@@ -237,6 +259,9 @@ public class SnippetService {
     public void delete(String id, Account owner) {
         Snippet snippet = snippets.findById(id).orElseThrow(ApiException::notFound);
         requireCanEdit(snippet, owner);
+        if (snippet.getWorkspace() != null) {
+            workspaces.recordSnippetActivity(owner, snippet.getWorkspace(), "deleted", snippet.getTitle());
+        }
         snippets.delete(snippet);
     }
 

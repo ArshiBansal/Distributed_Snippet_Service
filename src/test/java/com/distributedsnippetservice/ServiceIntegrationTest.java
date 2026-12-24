@@ -15,19 +15,29 @@ import com.distributedsnippetservice.snippet.SnippetView;
 import com.distributedsnippetservice.workspace.WorkspaceRequests;
 import com.distributedsnippetservice.workspace.WorkspaceRole;
 import com.distributedsnippetservice.workspace.WorkspaceService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.web.servlet.MockMvc;
 
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -36,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(properties = "app.cleanup.interval=PT1H")
+@AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(named = "RUN_INTEGRATION_TESTS", matches = "true")
 class ServiceIntegrationTest {
     @Autowired private AccountRepository accounts;
@@ -47,6 +58,8 @@ class ServiceIntegrationTest {
     @Autowired private WorkspaceService workspaces;
     @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private MockMvc mockMvc;
+    @Autowired private ObjectMapper objectMapper;
 
     private Account owner;
     private Account editor;
@@ -93,21 +106,157 @@ class ServiceIntegrationTest {
         assertNull(auth.getSessionAccount(secondSession.token()));
 
         var workspace = workspaces.create(owner, new WorkspaceRequests.Create("Integration workspace"));
-        workspaces.invite(owner, workspace.id(), new WorkspaceRequests.Member(editor.getUsername(), WorkspaceRole.EDITOR));
-        workspaces.invite(owner, workspace.id(), new WorkspaceRequests.Member(viewer.getUsername(), WorkspaceRole.VIEWER));
-        SnippetView snippet = snippets.createInWorkspace(editor, workspace.id(), snippetRequest(List.of()));
+        var editorInvitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(editor.getUsername(), WorkspaceRole.EDITOR));
+        var viewerInvitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(viewer.getUsername(), WorkspaceRole.VIEWER));
+        assertThrows(ApiException.class, () -> workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(editor.getUsername(), WorkspaceRole.EDITOR)));
+        assertThrows(ApiException.class, () -> workspaces.acceptInvitation(outsider, editorInvitation.id()));
+        assertThrows(ApiException.class, () -> snippets.searchWorkspace(editor, workspace.id(), "", 1, 50));
+        workspaces.acceptInvitation(editor, editorInvitation.id());
+        workspaces.acceptInvitation(viewer, viewerInvitation.id());
+        SnippetView snippet = snippets.createInWorkspace(editor, workspace.id(), workspaceSnippetRequest());
 
         assertFalse(snippets.searchPublic("", 1, 50).items().stream()
                 .anyMatch(item -> item.id().equals(snippet.id())));
         assertEquals(snippet.content(), snippets.get(snippet.id(), viewer, null).content());
         assertThrows(ApiException.class, () -> snippets.get(snippet.id(), outsider, null));
         assertThrows(ApiException.class, () -> snippets.update(
-                snippet.id(), viewer, snippetRequest(List.of())));
-        assertTrue(snippets.update(snippet.id(), editor, snippetRequest(List.of())).isOwner());
+                snippet.id(), viewer, workspaceSnippetRequest()));
+        assertTrue(snippets.update(snippet.id(), editor, workspaceSnippetRequest()).isOwner());
         assertThrows(ApiException.class, () -> auth.deleteAccount(owner, "a-secure-password"));
         workspaces.transferOwnership(owner, workspace.id(), editor.getId());
         auth.deleteAccount(owner, "a-secure-password");
         assertEquals(snippet.content(), snippets.get(snippet.id(), editor, null).content());
+    }
+
+    @Test
+    void httpEndpointsEnforceAuthenticationAndWorkspaceRoles() throws Exception {
+        String ownerToken = auth.login(credentials(owner)).token();
+        String editorToken = auth.login(credentials(editor)).token();
+        String viewerToken = auth.login(credentials(viewer)).token();
+        String outsiderToken = auth.login(credentials(outsider)).token();
+
+        var workspace = workspaces.create(owner, new WorkspaceRequests.Create("HTTP authorization workspace"));
+        var editorInvitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(editor.getUsername(), WorkspaceRole.EDITOR));
+        var viewerInvitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(viewer.getUsername(), WorkspaceRole.VIEWER));
+        mockMvc.perform(post("/api/workspaces/{id}/invitations", workspace.id())
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new WorkspaceRequests.Member(outsider.getUsername(), WorkspaceRole.VIEWER))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("VIEWER"));
+        mockMvc.perform(get("/api/workspaces/invitations")
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].workspaceName").value("HTTP authorization workspace"));
+        mockMvc.perform(get("/api/workspaces/{id}/snippets", workspace.id())
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/workspaces/invitations/{id}/accept", editorInvitation.id())
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/workspaces/{id}/invitations", workspace.id())
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].inviteeUsername").value(editor.getUsername()));
+        mockMvc.perform(get("/api/workspaces/{id}/invitations", workspace.id())
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(delete("/api/workspaces/{workspaceId}/invitations/{invitationId}",
+                                workspace.id(), editorInvitation.id())
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/workspaces/invitations/{id}/accept", editorInvitation.id())
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(true));
+        mockMvc.perform(post("/api/workspaces/invitations/{id}/accept", viewerInvitation.id())
+                        .header("Authorization", "Bearer " + viewerToken))
+                .andExpect(status().isOk());
+        SnippetView snippet = snippets.createInWorkspace(editor, workspace.id(), workspaceSnippetRequest());
+        String requestBody = objectMapper.writeValueAsString(workspaceSnippetRequest());
+
+        mockMvc.perform(get("/api/snippets/mine"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/workspaces/{id}/snippets", workspace.id())
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/snippets/{id}", snippet.id())
+                        .header("Authorization", "Bearer " + viewerToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/snippets/{id}", snippet.id())
+                        .header("Authorization", "Bearer " + viewerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/workspaces/{id}/snippets", workspace.id())
+                        .header("Authorization", "Bearer " + viewerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put("/api/snippets/{id}", snippet.id())
+                        .header("Authorization", "Bearer " + editorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new SnippetRequest(
+                                "Updated integration snippet", "updated content", "plaintext", "PRIVATE",
+                                null, null, true, false, List.of()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value("updated content"));
+        mockMvc.perform(get("/api/workspaces/{id}/snippets", workspace.id())
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/workspaces/{id}/activity", workspace.id())
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].actorUsername").value(editor.getUsername()))
+                .andExpect(jsonPath("$[0].details").value("updated snippet \"Integration workspace snippet\""));
+        mockMvc.perform(get("/api/workspaces/{id}/activity", workspace.id())
+                        .header("Authorization", "Bearer " + outsiderToken))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void expiredWorkspaceInvitationsDisappearFromBothInboxesAndCannotBeAccepted() throws Exception {
+        String ownerToken = auth.login(credentials(owner)).token();
+        String editorToken = auth.login(credentials(editor)).token();
+        var workspace = workspaces.create(owner, new WorkspaceRequests.Create("Expiring invitation workspace"));
+        var invitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(editor.getUsername(), WorkspaceRole.EDITOR));
+
+        assertEquals(1, workspaces.pendingInvitations(editor).size());
+        jdbc.update("update workspace_invitations set expires_at = ? where id = ?",
+                Timestamp.from(Instant.now().minusSeconds(1)), invitation.id());
+
+        assertTrue(workspaces.pendingInvitations(editor).isEmpty());
+        assertTrue(workspaces.workspaceInvitations(owner, workspace.id()).isEmpty());
+        assertThrows(ApiException.class, () -> workspaces.acceptInvitation(editor, invitation.id()));
+        var declinedInvitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(outsider.getUsername(), WorkspaceRole.VIEWER));
+        workspaces.declineInvitation(outsider, declinedInvitation.id());
+        assertThrows(ApiException.class, () -> workspaces.acceptInvitation(outsider, declinedInvitation.id()));
+        var cancelledInvitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(outsider.getUsername(), WorkspaceRole.EDITOR));
+        workspaces.cancelInvitation(owner, workspace.id(), cancelledInvitation.id());
+        assertThrows(ApiException.class, () -> workspaces.acceptInvitation(outsider, cancelledInvitation.id()));
+        mockMvc.perform(get("/api/workspaces/invitations").header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(post("/api/workspaces/invitations/{id}/accept", invitation.id())
+                        .header("Authorization", "Bearer " + editorToken))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/workspaces/{id}/invitations", workspace.id())
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+    }
+
+    private static AuthRequests.Credentials credentials(Account account) {
+        return new AuthRequests.Credentials(account.getUsername(), "a-secure-password");
     }
 
     private Account account(String username) {
@@ -118,5 +267,11 @@ class ServiceIntegrationTest {
         return new SnippetRequest(
                 "Integration snippet", "content", "plaintext", "PUBLIC", null,
                 null, false, false, tags);
+    }
+
+    private static SnippetRequest workspaceSnippetRequest() {
+        return new SnippetRequest(
+                "Integration workspace snippet", "content", "plaintext", "PRIVATE", null,
+                null, false, false, List.of());
     }
 }

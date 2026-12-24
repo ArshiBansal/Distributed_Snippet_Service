@@ -7,6 +7,7 @@ import com.distributedsnippetservice.snippet.SnippetService;
 import com.distributedsnippetservice.snippet.SnippetView;
 import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -50,13 +51,57 @@ public class WorkspaceController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(workspaces.members(account, workspaceId));
     }
 
-    @PostMapping("/{workspaceId}/members")
-    public ResponseEntity<WorkspaceMemberView> invite(
+    @GetMapping("/{workspaceId}/invitations")
+    public ResponseEntity<List<WorkspaceInvitationView>> workspaceInvitations(
+            @AuthenticationPrincipal Account account, @PathVariable("workspaceId") Long workspaceId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(workspaces.workspaceInvitations(account, workspaceId));
+    }
+
+    @PostMapping({"/{workspaceId}/invitations", "/{workspaceId}/members"})
+    public ResponseEntity<WorkspaceInvitationView> invite(
             @AuthenticationPrincipal Account account,
             @PathVariable("workspaceId") Long workspaceId,
             @Valid @RequestBody WorkspaceRequests.Member request) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
                 .body(workspaces.invite(account, workspaceId, request));
+    }
+
+    @DeleteMapping("/{workspaceId}/invitations/{invitationId}")
+    public ResponseEntity<Void> cancelInvitation(
+            @AuthenticationPrincipal Account account,
+            @PathVariable("workspaceId") Long workspaceId,
+            @PathVariable("invitationId") Long invitationId) {
+        workspaces.cancelInvitation(account, workspaceId, invitationId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/invitations")
+    public ResponseEntity<List<WorkspaceInvitationView>> pendingInvitations(
+            @AuthenticationPrincipal Account account) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(workspaces.pendingInvitations(account));
+    }
+
+    @PostMapping("/invitations/{invitationId}/accept")
+    public ResponseEntity<Map<String, Boolean>> acceptInvitation(
+            @AuthenticationPrincipal Account account, @PathVariable("invitationId") Long invitationId) {
+        workspaces.acceptInvitation(account, invitationId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("ok", true));
+    }
+
+    @PostMapping("/invitations/{invitationId}/decline")
+    public ResponseEntity<Map<String, Boolean>> declineInvitation(
+            @AuthenticationPrincipal Account account, @PathVariable("invitationId") Long invitationId) {
+        workspaces.declineInvitation(account, invitationId);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("ok", true));
+    }
+
+    @GetMapping("/{workspaceId}/activity")
+    public ResponseEntity<List<WorkspaceActivityView>> activity(
+            @AuthenticationPrincipal Account account, @PathVariable("workspaceId") Long workspaceId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(workspaces.activity(account, workspaceId));
     }
 
     @PutMapping("/{workspaceId}/members/{accountId}")

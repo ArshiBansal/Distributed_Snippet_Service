@@ -1,0 +1,985 @@
+openapi: 3.1.0
+info:
+  title: Distributed Snippet Service API
+  version: 1.0.0
+  description: |
+    API contract for the current Spring Boot service. Authentication uses opaque bearer
+    session tokens returned by registration and login. Private-resource authorization can
+    intentionally return 404 to avoid disclosing resource existence. Redis-backed limits
+    are shared by client IP: 12 authentication requests, 30 writes, and 180 reads per
+    60 seconds. Throttled requests return 429 with a Retry-After header.
+servers:
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Snippets
+  - name: Workspaces
+    description: |
+      Workspace invitations expire after seven days and grant no access until accepted by the intended
+      account. Activity is visible to current members; the API returns the 50 newest events and history
+      is retained until workspace deletion.
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      operationId: getApplicationHealth
+      summary: Lightweight application health
+      responses:
+        "200":
+          description: The application is responding; dependencies are not checked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+  /actuator/health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Overall health status
+      responses:
+        "200":
+          description: Health response with component details suppressed.
+          content:
+            application/vnd.spring-boot.actuator.v3+json:
+              schema: { $ref: "#/components/schemas/ActuatorHealth" }
+        "503":
+          description: The application or a monitored dependency is unhealthy.
+  /actuator/health/readiness:
+    get:
+      tags: [Health]
+      operationId: getReadiness
+      summary: Readiness including PostgreSQL and Redis
+      responses:
+        "200":
+          description: Readiness result.
+          content:
+            application/vnd.spring-boot.actuator.v3+json:
+              schema: { $ref: "#/components/schemas/ActuatorHealth" }
+        "503":
+          description: The application is not ready.
+  /actuator/health/liveness:
+    get:
+      tags: [Health]
+      operationId: getLiveness
+      summary: Liveness probe
+      responses:
+        "200":
+          description: The application process is live.
+          content:
+            application/vnd.spring-boot.actuator.v3+json:
+              schema: { $ref: "#/components/schemas/ActuatorHealth" }
+        "503":
+          description: The application is not live.
+  /actuator/prometheus:
+    get:
+      tags: [Health]
+      operationId: getPrometheusMetrics
+      summary: Prometheus metrics
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Prometheus exposition format.
+          content:
+            text/plain:
+              schema: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/auth/register:
+    post:
+      tags: [Authentication]
+      operationId: register
+      summary: Register an account and create a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "200":
+          description: Account and opaque bearer session token; response is no-store.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      summary: Authenticate and create a session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "200":
+          description: Account and opaque bearer session token; response is no-store.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      summary: Revoke the current session
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Logout completed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/auth/me:
+    get:
+      tags: [Authentication]
+      operationId: getCurrentAccount
+      summary: Get the authenticated account
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Current account; response is no-store.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    delete:
+      tags: [Authentication]
+      operationId: deleteCurrentAccount
+      summary: Delete the account after password confirmation
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordConfirmation" }
+      responses:
+        "204": { description: Account deleted. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/auth/password:
+    put:
+      tags: [Authentication]
+      operationId: changePassword
+      summary: Change password and revoke every active session
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChange" }
+      responses:
+        "200":
+          description: Password changed; all sessions were revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/auth/sessions/revoke:
+    post:
+      tags: [Authentication]
+      operationId: revokeSessions
+      summary: Revoke all active sessions, including the current session
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Sessions revoked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/snippets:
+    get:
+      tags: [Snippets]
+      operationId: searchPublicSnippets
+      summary: Search listed public snippets
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Public unexpired snippets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SnippetPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+    post:
+      tags: [Snippets]
+      operationId: createSnippet
+      summary: Create a personal snippet
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SnippetRequest" }
+      responses:
+        "201":
+          description: Snippet created.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Snippet" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+  /api/snippets/mine:
+    get:
+      tags: [Snippets]
+      operationId: listMySnippets
+      summary: List the current account's unexpired snippets
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Owned snippets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SnippetPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/snippets/favorites:
+    get:
+      tags: [Snippets]
+      operationId: listFavoriteSnippets
+      summary: List favorite snippets visible to the current account
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Visible favorited snippets.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SnippetPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/snippets/{id}:
+    parameters:
+      - $ref: "#/components/parameters/SnippetId"
+    get:
+      tags: [Snippets]
+      operationId: getSnippet
+      summary: View a public, unlisted, private, or workspace snippet
+      description: Password-protected snippets require the `X-Snippet-Password` header. Private resources not visible to the caller may return 404.
+      parameters:
+        - $ref: "#/components/parameters/SnippetPassword"
+      responses:
+        "200":
+          description: Snippet details.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Snippet" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Snippets]
+      operationId: updateSnippet
+      summary: Update an owned or editable workspace snippet
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SnippetRequest" }
+      responses:
+        "200":
+          description: Updated snippet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Snippet" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+    delete:
+      tags: [Snippets]
+      operationId: deleteSnippet
+      summary: Delete an owned or editable workspace snippet and its history
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Snippet deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/snippets/{id}/raw:
+    parameters:
+      - $ref: "#/components/parameters/SnippetId"
+    get:
+      tags: [Snippets]
+      operationId: getRawSnippet
+      summary: Get snippet content as plain text
+      parameters:
+        - $ref: "#/components/parameters/SnippetPassword"
+      responses:
+        "200":
+          description: Plain-text content with no-store and nosniff headers.
+          headers:
+            X-Content-Type-Options: { schema: { type: string, const: nosniff } }
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            text/plain:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/snippets/{id}/versions:
+    parameters:
+      - $ref: "#/components/parameters/SnippetId"
+    get:
+      tags: [Snippets]
+      operationId: listSnippetVersions
+      summary: List snippet version snapshots
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Immutable version snapshots.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SnippetVersion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/snippets/{id}/versions/{version}/restore:
+    parameters:
+      - $ref: "#/components/parameters/SnippetId"
+      - name: version
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    post:
+      tags: [Snippets]
+      operationId: restoreSnippetVersion
+      summary: Restore a snapshot as a new version
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Restored snippet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Snippet" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/snippets/{id}/rotate-link:
+    parameters:
+      - $ref: "#/components/parameters/SnippetId"
+    post:
+      tags: [Snippets]
+      operationId: rotateSnippetLink
+      summary: Replace the share ID and invalidate the previous link
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Updated snippet with its new ID.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Snippet" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/snippets/{id}/favorite:
+    parameters:
+      - $ref: "#/components/parameters/SnippetId"
+    post:
+      tags: [Snippets]
+      operationId: favoriteSnippet
+      summary: Favorite a visible snippet
+      description: Password-protected snippets require the `X-Snippet-Password` header.
+      parameters:
+        - $ref: "#/components/parameters/SnippetPassword"
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Favorite state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FavoriteState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Snippets]
+      operationId: unfavoriteSnippet
+      summary: Remove a snippet from favorites
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Favorite state.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FavoriteState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/workspaces:
+    get:
+      tags: [Workspaces]
+      operationId: listWorkspaces
+      summary: List workspaces the current account belongs to
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Workspaces and current-account roles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Workspace" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Workspaces]
+      operationId: createWorkspace
+      summary: Create a workspace
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceCreate" }
+      responses:
+        "200":
+          description: Created workspace.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workspace" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/workspaces/{workspaceId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    delete:
+      tags: [Workspaces]
+      operationId: deleteWorkspace
+      summary: Delete a workspace and its snippets
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Workspace deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/workspaces/{workspaceId}/members:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      tags: [Workspaces]
+      operationId: listWorkspaceMembers
+      summary: List workspace members
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Members and roles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WorkspaceMember" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Workspaces]
+      operationId: inviteWorkspaceMemberLegacy
+      summary: Legacy alias for creating a pending invitation
+      deprecated: true
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceMemberRequest" }
+      responses:
+        "201":
+          description: Pending invitation created; the invitee is not a member until they accept.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceInvitation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/workspaces/invitations:
+    get:
+      tags: [Workspaces]
+      operationId: listMyWorkspaceInvitations
+      summary: List invitations addressed to the current account
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Up to 100 unexpired pending invitations for the signed-in account.
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WorkspaceInvitation" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/workspaces/invitations/{invitationId}/accept:
+    parameters:
+      - $ref: "#/components/parameters/InvitationId"
+    post:
+      tags: [Workspaces]
+      operationId: acceptWorkspaceInvitation
+      summary: Accept a pending invitation addressed to the current account
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Invitation accepted and workspace membership created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/workspaces/invitations/{invitationId}/decline:
+    parameters:
+      - $ref: "#/components/parameters/InvitationId"
+    post:
+      tags: [Workspaces]
+      operationId: declineWorkspaceInvitation
+      summary: Decline a pending invitation addressed to the current account
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Invitation declined.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/workspaces/{workspaceId}/invitations:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      tags: [Workspaces]
+      operationId: listWorkspaceInvitations
+      summary: List pending invitations for a workspace
+      description: Workspace owners only.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Unexpired pending invitations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WorkspaceInvitation" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Workspaces]
+      operationId: inviteWorkspaceMember
+      summary: Create a pending invitation for an existing account
+      description: Workspace owners only. The invitation expires after seven days and does not add a member until accepted.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceMemberRequest" }
+      responses:
+        "201":
+          description: Pending invitation created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceInvitation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/workspaces/{workspaceId}/invitations/{invitationId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - $ref: "#/components/parameters/InvitationId"
+    delete:
+      tags: [Workspaces]
+      operationId: cancelWorkspaceInvitation
+      summary: Cancel a pending workspace invitation
+      description: Workspace owners only.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Invitation cancelled. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/workspaces/{workspaceId}/activity:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      tags: [Workspaces]
+      operationId: listWorkspaceActivity
+      summary: List recent activity for a workspace
+      description: Current members only. Returns up to 50 newest events; records are retained until workspace deletion.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Recent workspace events, excluding snippet content.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WorkspaceActivity" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/workspaces/{workspaceId}/members/{accountId}:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+      - name: accountId
+        in: path
+        required: true
+        schema: { type: integer, format: int64, minimum: 1 }
+    put:
+      tags: [Workspaces]
+      operationId: updateWorkspaceMember
+      summary: Change a member's editor or viewer role
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceMemberRequest" }
+      responses:
+        "200":
+          description: Updated member.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceMember" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Workspaces]
+      operationId: removeWorkspaceMember
+      summary: Remove a workspace member
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Member removed. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/workspaces/{workspaceId}/transfer:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    post:
+      tags: [Workspaces]
+      operationId: transferWorkspaceOwnership
+      summary: Transfer ownership to an existing workspace member
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkspaceTransfer" }
+      responses:
+        "200":
+          description: Ownership transferred.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ok" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/workspaces/{workspaceId}/snippets:
+    parameters:
+      - $ref: "#/components/parameters/WorkspaceId"
+    get:
+      tags: [Workspaces]
+      operationId: searchWorkspaceSnippets
+      summary: Search workspace snippets
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Workspace snippets visible to members.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SnippetPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Workspaces]
+      operationId: createWorkspaceSnippet
+      summary: Create a private-to-members workspace snippet
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SnippetRequest" }
+      responses:
+        "200":
+          description: Workspace snippet created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Snippet" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque session token
+  parameters:
+    Query:
+      name: q
+      in: query
+      required: false
+      schema: { type: string, maxLength: 100, default: "" }
+    Page:
+      name: page
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, default: 1 }
+    Size:
+      name: size
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+    SnippetId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[a-f0-9]{32}$" }
+    WorkspaceId:
+      name: workspaceId
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+    SnippetPassword:
+      name: X-Snippet-Password
+      in: header
+      required: false
+      schema: { type: string, minLength: 4, maxLength: 72 }
+  responses:
+    BadRequest:
+      description: Invalid request or input validation failed.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Unauthorized:
+      description: Authentication is required or credentials are invalid.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Forbidden:
+      description: Authenticated user lacks the required role.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    NotFound:
+      description: Resource is missing or not visible to this caller.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Conflict:
+      description: Resource conflict or optimistic-lock conflict.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    PayloadTooLarge:
+      description: Snippet content exceeds the 100,000 UTF-8 byte limit.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+  schemas:
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Ok:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean, const: true }
+    ActuatorHealth:
+      type: object
+      properties:
+        status: { type: string, enum: [UP, DOWN, OUT_OF_SERVICE, UNKNOWN] }
+    Account:
+      type: object
+      required: [id, username]
+      properties:
+        id: { type: integer, format: int64 }
+        username: { type: string }
+    Credentials:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, pattern: "^[A-Za-z0-9_]{3,32}$" }
+        password: { type: string, minLength: 1, maxLength: 72, description: "10–72 UTF-8 bytes." }
+    AuthResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token: { type: string, description: "Opaque session token; expires after 24 hours." }
+        user: { $ref: "#/components/schemas/Account" }
+    PasswordChange:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string }
+        newPassword: { type: string, minLength: 1, maxLength: 72, description: "10–72 UTF-8 bytes." }
+    PasswordConfirmation:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string }
+    SnippetRequest:
+      type: object
+      required: [title, content, language, visibility]
+      description: Workspace snippet create and update requests must use PRIVATE visibility.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        content: { type: string, minLength: 1, maxLength: 100000, description: "At most 100,000 UTF-8 bytes." }
+        language: { type: string, pattern: "^[A-Za-z0-9_+#.-]{1,32}$" }
+        visibility: { type: string, enum: [PUBLIC, UNLISTED, PRIVATE] }
+        password: { type: [string, "null"], description: "Optional 4–72 UTF-8 byte snippet password." }
+        expiresIn: { type: [integer, "null"], enum: [3600, 86400, 604800, 2592000, null] }
+        keepExpiration: { type: boolean, default: false }
+        clearPassword: { type: boolean, default: false }
+        tags:
+          type: [array, "null"]
+          maxItems: 12
+          items:
+            type: string
+            description: Trimmed and lowercased before validation; normalized value must start with a letter or digit and use at most 24 letters, numbers, spaces, underscores, or hyphens.
+    Snippet:
+      type: object
+      required: [id, title, content, language, visibility, createdAt, updatedAt, version, hasPassword, isOwner, tags, isFavorite]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        content: { type: string }
+        language: { type: string }
+        visibility: { type: string, enum: [PUBLIC, UNLISTED, PRIVATE] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+        version: { type: integer, minimum: 1 }
+        hasPassword: { type: boolean }
+        isOwner: { type: boolean }
+        tags: { type: array, items: { type: string } }
+        isFavorite: { type: boolean }
+    SnippetSummary:
+      type: object
+      required: [id, title, language, visibility, createdAt, updatedAt, version, hasPassword, tags]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        language: { type: string }
+        visibility: { type: string, enum: [PUBLIC, UNLISTED, PRIVATE] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+        version: { type: integer }
+        hasPassword: { type: boolean }
+        tags: { type: array, items: { type: string } }
+    SnippetPage:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SnippetSummary" }
+        page: { type: integer }
+        size: { type: integer }
+        total: { type: integer, format: int64 }
+    SnippetVersion:
+      type: object
+      required: [version, title, content, language, visibility, createdAt]
+      properties:
+        version: { type: integer }
+        title: { type: string }
+        content: { type: string }
+        language: { type: string }
+        visibility: { type: string, enum: [PUBLIC, UNLISTED, PRIVATE] }
+        createdAt: { type: string, format: date-time }
+    FavoriteState:
+      type: object
+      required: [favorite]
+      properties:
+        favorite: { type: boolean }
+    WorkspaceCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+    Workspace:
+      type: object
+      required: [id, name, role, owned]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        role: { type: string, enum: [OWNER, EDITOR, VIEWER] }
+        owned: { type: boolean }
+    WorkspaceMemberRequest:
+      type: object
+      required: [username, role]
+      properties:
+        username: { type: string, pattern: "^[A-Za-z0-9_]{3,32}$" }
+        role: { type: string, enum: [EDITOR, VIEWER] }
+    WorkspaceMember:
+      type: object
+      required: [accountId, username, role]
+      properties:
+        accountId: { type: integer, format: int64 }
+        username: { type: string }
+        role: { type: string, enum: [OWNER, EDITOR, VIEWER] }
+    WorkspaceInvitation:
+      type: object
+      required: [id, workspaceId, workspaceName, inviteeUsername, invitedByUsername, role, createdAt, expiresAt]
+      properties:
+        id: { type: integer, format: int64 }
+        workspaceId: { type: integer, format: int64 }
+        workspaceName: { type: string }
+        inviteeUsername: { type: string }
+        invitedByUsername: { type: [string, "null"] }
+        role: { type: string, enum: [EDITOR, VIEWER] }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    WorkspaceActivity:
+      type: object
+      required: [id, actorUsername, details, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        actorUsername: { type: string }
+        details: { type: string }
+        createdAt: { type: string, format: date-time }
+    WorkspaceTransfer:
+      type: object
+      required: [accountId]
+      properties:
+        accountId: { type: integer, format: int64, minimum: 1 }
