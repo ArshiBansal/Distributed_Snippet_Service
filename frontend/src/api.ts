@@ -1,5 +1,6 @@
 import type {
-  Account, Snippet, SnippetDraft, SnippetPage, SnippetVersion, Workspace, WorkspaceMember, WorkspaceRole,
+  Account, Snippet, SnippetDraft, SnippetPage, SnippetVersion, Workspace, WorkspaceActivity,
+  WorkspaceInvitation, WorkspaceMember, WorkspaceRole,
 } from "./types";
 
 const TOKEN_KEY = "snippet-session";
@@ -118,9 +119,21 @@ export const api = {
   workspaceMembers: (workspaceId: number) =>
     request<WorkspaceMember[]>(`/workspaces/${workspaceId}/members`),
   inviteWorkspaceMember: (workspaceId: number, username: string, role: WorkspaceRole) =>
-    request<WorkspaceMember>(`/workspaces/${workspaceId}/members`, {
+    request<WorkspaceInvitation>(`/workspaces/${workspaceId}/invitations`, {
       method: "POST", body: JSON.stringify({ username, role }),
     }),
+  workspaceInvitations: (workspaceId: number) =>
+    request<WorkspaceInvitation[]>(`/workspaces/${workspaceId}/invitations`),
+  cancelWorkspaceInvitation: (workspaceId: number, invitationId: number) =>
+    request<void>(`/workspaces/${workspaceId}/invitations/${invitationId}`, { method: "DELETE" }),
+  pendingWorkspaceInvitations: () =>
+    request<WorkspaceInvitation[]>("/workspaces/invitations"),
+  acceptWorkspaceInvitation: (invitationId: number) =>
+    request<{ ok: boolean }>(`/workspaces/invitations/${invitationId}/accept`, { method: "POST" }),
+  declineWorkspaceInvitation: (invitationId: number) =>
+    request<{ ok: boolean }>(`/workspaces/invitations/${invitationId}/decline`, { method: "POST" }),
+  workspaceActivity: (workspaceId: number) =>
+    request<WorkspaceActivity[]>(`/workspaces/${workspaceId}/activity`),
   updateWorkspaceMember: (workspaceId: number, member: WorkspaceMember, role: WorkspaceRole) =>
     request<WorkspaceMember>(`/workspaces/${workspaceId}/members/${member.accountId}`, {
       method: "PUT", body: JSON.stringify({ username: member.username, role }),
