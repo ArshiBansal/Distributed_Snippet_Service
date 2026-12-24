@@ -215,7 +215,7 @@ class ServiceIntegrationTest {
                         .header("Authorization", "Bearer " + editorToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].actorUsername").value(editor.getUsername()))
-                .andExpect(jsonPath("$[0].details").value("updated snippet \"Integration workspace snippet\""));
+                .andExpect(jsonPath("$[0].details").value("updated snippet \"Updated integration snippet\""));
         mockMvc.perform(get("/api/workspaces/{id}/activity", workspace.id())
                         .header("Authorization", "Bearer " + outsiderToken))
                 .andExpect(status().isNotFound());
