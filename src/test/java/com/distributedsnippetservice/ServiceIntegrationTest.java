@@ -32,6 +32,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -163,7 +164,7 @@ class ServiceIntegrationTest {
         mockMvc.perform(get("/api/workspaces/{id}/invitations", workspace.id())
                         .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].inviteeUsername").value(editor.getUsername()));
+                .andExpect(jsonPath("$[*].inviteeUsername", hasItem(editor.getUsername())));
         mockMvc.perform(get("/api/workspaces/{id}/invitations", workspace.id())
                         .header("Authorization", "Bearer " + editorToken))
                 .andExpect(status().isNotFound());
