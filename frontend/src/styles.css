@@ -198,7 +198,7 @@ footer { display: flex; justify-content: space-between; padding: 34px 0 28px; co
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
 .library-scopes { display: flex; gap: 10px; }
-.workspace-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; margin: 0 0 12px; }
+.workspace-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; margin: 0 0 12px; }
 .workspace-controls select { min-width: 0; height: 38px; }
 .team-dialog { width: min(620px, 100%); }
 .settings-dialog { width: min(520px, 100%); }

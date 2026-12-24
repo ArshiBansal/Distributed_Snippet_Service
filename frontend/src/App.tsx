@@ -7,6 +7,7 @@ import { DiffView } from "./DiffView";
 import { SyntaxCode } from "./SyntaxCode";
 import { AccountSettings } from "./AccountSettings";
 import { WorkspaceControls } from "./WorkspaceControls";
+import { prepareSnippetSave } from "./workflows";
 import type { Account, Snippet, SnippetDraft, SnippetSummary, SnippetVersion, Visibility, Workspace } from "./types";
 
 const blankDraft = (): SnippetDraft => ({
@@ -54,6 +55,7 @@ function App() {
   const [saveLoading, setSaveLoading] = useState(false);
   const [draft, setDraft] = useState<SnippetDraft>(blankDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingWorkspaceId, setEditingWorkspaceId] = useState<number | null>(null);
   const [editingHadPassword, setEditingHadPassword] = useState(false);
   const [formMessage, setFormMessage] = useState("");
   const [selected, setSelected] = useState<Snippet | null>(null);
@@ -209,6 +211,7 @@ function App() {
   function resetEditor() {
     setDraft(blankDraft());
     setEditingId(null);
+    setEditingWorkspaceId(null);
     setEditingHadPassword(false);
     setConflictLatest(null);
     setFormMessage("");
@@ -282,9 +285,12 @@ function App() {
     }
     setSaveLoading(true);
     try {
-      const saved = await api.save(editingId, draft, selectedWorkspaceId ?? undefined);
+      const { workspaceId: savedWorkspaceId, draft: savedDraft } = prepareSnippetSave(
+        editingId, editingWorkspaceId, selectedWorkspaceId, draft,
+      );
+      const saved = await api.save(editingId, savedDraft, savedWorkspaceId ?? undefined);
       resetEditor();
-      setScope(selectedWorkspaceId === null ? "mine" : "workspace");
+      setScope(savedWorkspaceId === null ? "mine" : "workspace");
       setPage(1);
       setQuery("");
       setSearchInput("");
@@ -317,6 +323,7 @@ function App() {
       tags: snippet.tags.join(", "),
     });
     setEditingId(snippet.id);
+    setEditingWorkspaceId(scope === "workspace" ? selectedWorkspaceId : null);
     setEditingHadPassword(snippet.hasPassword);
     setConflictLatest(null);
     setSelected(null);
@@ -478,6 +485,12 @@ function App() {
     setPage(1);
     setQuery("");
     setSearchInput("");
+    if (!isEditing) {
+      setDraft((current) => ({
+        ...current,
+        visibility: workspaceId === null ? "PUBLIC" : "PRIVATE",
+      }));
+    }
   }
 
   const selectedWorkspace = workspaces.find((workspace) => workspace.id === selectedWorkspaceId) ?? null;
@@ -541,6 +554,7 @@ function App() {
               <div className="form-grid">
                 <div><label className="field-label" htmlFor="visibility">Who can view</label>
                   <select id="visibility" value={draft.visibility}
+                    disabled={editingId === null ? selectedWorkspaceId !== null : editingWorkspaceId !== null}
                     onChange={(event) => updateDraft("visibility", event.target.value as Visibility)}>
                     <option value="PUBLIC">Public — listed for everyone</option>
                     <option value="UNLISTED">Unlisted — link only</option>

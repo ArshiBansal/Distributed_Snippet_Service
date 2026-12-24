@@ -20,6 +20,24 @@ export interface WorkspaceMember {
   role: WorkspaceRole;
 }
 
+export interface WorkspaceInvitation {
+  id: number;
+  workspaceId: number;
+  workspaceName: string;
+  inviteeUsername: string;
+  invitedByUsername: string | null;
+  role: Exclude<WorkspaceRole, "OWNER">;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface WorkspaceActivity {
+  id: number;
+  actorUsername: string;
+  details: string;
+  createdAt: string;
+}
+
 export interface SnippetSummary {
   id: string;
   title: string;
