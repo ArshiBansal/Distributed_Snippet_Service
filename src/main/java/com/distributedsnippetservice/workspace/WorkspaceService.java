@@ -158,7 +158,7 @@ public class WorkspaceService {
     @Transactional
     public WorkspaceMemberView updateMember(
             Account actor, Long workspaceId, Long accountId, WorkspaceRequests.Member request) {
-        requireOwner(actor, workspaceId);
+        requireOwnerForUpdate(actor, workspaceId);
         if (request.role() == WorkspaceRole.OWNER) {
             throw ApiException.badRequest("Use ownership transfer to assign an owner.");
         }
@@ -177,7 +177,7 @@ public class WorkspaceService {
 
     @Transactional
     public void removeMember(Account actor, Long workspaceId, Long accountId) {
-        requireOwner(actor, workspaceId);
+        requireOwnerForUpdate(actor, workspaceId);
         WorkspaceMember member = members.findByWorkspace_IdAndAccount_Id(workspaceId, accountId)
                 .orElseThrow(ApiException::notFound);
         if (member.getRole() == WorkspaceRole.OWNER) {
@@ -189,7 +189,7 @@ public class WorkspaceService {
 
     @Transactional
     public void transferOwnership(Account actor, Long workspaceId, Long newOwnerId) {
-        Workspace workspace = requireOwner(actor, workspaceId);
+        Workspace workspace = requireOwnerForUpdate(actor, workspaceId);
         WorkspaceMember next = members.findByWorkspace_IdAndAccount_Id(workspaceId, newOwnerId)
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The new owner must already be a workspace member."));
         WorkspaceMember current = members.findByWorkspace_IdAndAccount_Id(workspaceId, actor.getId())
@@ -202,7 +202,7 @@ public class WorkspaceService {
 
     @Transactional
     public void delete(Account actor, Long workspaceId) {
-        workspaces.delete(requireOwner(actor, workspaceId));
+        workspaces.delete(requireOwnerForUpdate(actor, workspaceId));
     }
 
     @Transactional(readOnly = true)

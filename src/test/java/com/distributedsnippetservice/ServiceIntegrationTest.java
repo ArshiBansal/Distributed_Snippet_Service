@@ -22,6 +22,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -31,6 +32,12 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -130,6 +137,98 @@ class ServiceIntegrationTest {
         workspaces.transferOwnership(owner, workspace.id(), editor.getId());
         auth.deleteAccount(owner, "a-secure-password");
         assertEquals(snippet.content(), snippets.get(snippet.id(), editor, null).content());
+    }
+
+    @Test
+    void concurrentOwnershipTransfersKeepWorkspaceAndMemberOwnershipConsistent() throws Exception {
+        var workspace = workspaces.create(owner, new WorkspaceRequests.Create("Concurrent transfer workspace"));
+        var editorInvitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(editor.getUsername(), WorkspaceRole.EDITOR));
+        var viewerInvitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(viewer.getUsername(), WorkspaceRole.EDITOR));
+        workspaces.acceptInvitation(editor, editorInvitation.id());
+        workspaces.acceptInvitation(viewer, viewerInvitation.id());
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> editorTransfer = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return attemptOwnershipTransfer(owner, workspace.id(), editor.getId());
+            });
+            Future<Boolean> viewerTransfer = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return attemptOwnershipTransfer(owner, workspace.id(), viewer.getId());
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            boolean editorBecameOwner = editorTransfer.get(10, TimeUnit.SECONDS);
+            boolean viewerBecameOwner = viewerTransfer.get(10, TimeUnit.SECONDS);
+
+            assertTrue(editorBecameOwner ^ viewerBecameOwner);
+            assertEquals(editorBecameOwner, workspaces.list(editor).get(0).owned());
+            assertEquals(viewerBecameOwner, workspaces.list(viewer).get(0).owned());
+            assertFalse(workspaces.list(owner).get(0).owned());
+            var resultingMembers = workspaces.members(owner, workspace.id());
+            assertEquals(WorkspaceRole.EDITOR, resultingMembers.stream()
+                    .filter(member -> member.accountId().equals(owner.getId()))
+                    .findFirst().orElseThrow().role());
+            assertEquals(editorBecameOwner ? WorkspaceRole.OWNER : WorkspaceRole.EDITOR,
+                    resultingMembers.stream().filter(member -> member.accountId().equals(editor.getId()))
+                            .findFirst().orElseThrow().role());
+            assertEquals(viewerBecameOwner ? WorkspaceRole.OWNER : WorkspaceRole.EDITOR,
+                    resultingMembers.stream().filter(member -> member.accountId().equals(viewer.getId()))
+                            .findFirst().orElseThrow().role());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentOwnerMutationsAndOwnershipTransfersSerialize() throws Exception {
+        Long updateWorkspaceId = createWorkspaceWithEditor("Concurrent member update workspace");
+        boolean[] updateResult = runConcurrently(
+                () -> attemptApiOperation(() -> workspaces.updateMember(owner, updateWorkspaceId, editor.getId(),
+                        new WorkspaceRequests.Member(editor.getUsername(), WorkspaceRole.VIEWER))),
+                () -> attemptOwnershipTransfer(owner, updateWorkspaceId, editor.getId()));
+
+        assertTrue(updateResult[1]);
+        assertTrue(ownsWorkspace(editor, updateWorkspaceId));
+        assertEquals(WorkspaceRole.EDITOR, roleOf(owner, updateWorkspaceId, owner.getId()));
+        assertEquals(WorkspaceRole.OWNER, roleOf(owner, updateWorkspaceId, editor.getId()));
+
+        Long removeWorkspaceId = createWorkspaceWithEditor("Concurrent member removal workspace");
+        boolean[] removeResult = runConcurrently(
+                () -> attemptApiOperation(() -> workspaces.removeMember(owner, removeWorkspaceId, editor.getId())),
+                () -> attemptOwnershipTransfer(owner, removeWorkspaceId, editor.getId()));
+
+        assertTrue(removeResult[0] ^ removeResult[1]);
+        if (removeResult[1]) {
+            assertTrue(ownsWorkspace(editor, removeWorkspaceId));
+            assertEquals(WorkspaceRole.OWNER, roleOf(owner, removeWorkspaceId, editor.getId()));
+        } else {
+            assertTrue(ownsWorkspace(owner, removeWorkspaceId));
+            assertTrue(workspaces.members(owner, removeWorkspaceId).stream()
+                    .noneMatch(member -> member.accountId().equals(editor.getId())));
+        }
+
+        Long deleteWorkspaceId = createWorkspaceWithEditor("Concurrent workspace deletion");
+        boolean[] deleteResult = runConcurrently(
+                () -> attemptApiOperation(() -> workspaces.delete(owner, deleteWorkspaceId)),
+                () -> attemptOwnershipTransfer(owner, deleteWorkspaceId, editor.getId()));
+
+        assertTrue(deleteResult[0] ^ deleteResult[1]);
+        if (deleteResult[0]) {
+            assertFalse(hasWorkspace(owner, deleteWorkspaceId));
+            assertFalse(hasWorkspace(editor, deleteWorkspaceId));
+        } else {
+            assertTrue(ownsWorkspace(editor, deleteWorkspaceId));
+            assertEquals(WorkspaceRole.OWNER, roleOf(owner, deleteWorkspaceId, editor.getId()));
+        }
     }
 
     @Test
@@ -262,6 +361,75 @@ class ServiceIntegrationTest {
 
     private Account account(String username) {
         return accounts.saveAndFlush(new Account(username, passwordEncoder.encode("a-secure-password")));
+    }
+
+    private boolean attemptOwnershipTransfer(Account actor, Long workspaceId, Long newOwnerId) {
+        return attemptApiOperation(() -> workspaces.transferOwnership(actor, workspaceId, newOwnerId));
+    }
+
+    private boolean attemptApiOperation(Runnable operation) {
+        try {
+            operation.run();
+            return true;
+        } catch (ApiException exception) {
+            if (exception.getStatus() == HttpStatus.NOT_FOUND
+                    || exception.getStatus() == HttpStatus.BAD_REQUEST) {
+                return false;
+            }
+            throw exception;
+        }
+    }
+
+    private Long createWorkspaceWithEditor(String name) {
+        var workspace = workspaces.create(owner, new WorkspaceRequests.Create(name));
+        var invitation = workspaces.invite(owner, workspace.id(),
+                new WorkspaceRequests.Member(editor.getUsername(), WorkspaceRole.EDITOR));
+        workspaces.acceptInvitation(editor, invitation.id());
+        return workspace.id();
+    }
+
+    private boolean hasWorkspace(Account account, Long workspaceId) {
+        return workspaces.list(account).stream().anyMatch(workspace -> workspace.id().equals(workspaceId));
+    }
+
+    private boolean ownsWorkspace(Account account, Long workspaceId) {
+        return workspaces.list(account).stream()
+                .filter(workspace -> workspace.id().equals(workspaceId))
+                .findFirst().orElseThrow().owned();
+    }
+
+    private WorkspaceRole roleOf(Account memberAccount, Long workspaceId, Long accountId) {
+        return workspaces.members(memberAccount, workspaceId).stream()
+                .filter(member -> member.accountId().equals(accountId))
+                .findFirst().orElseThrow().role();
+    }
+
+    private boolean[] runConcurrently(Supplier<Boolean> first, Supplier<Boolean> second) throws Exception {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> firstResult = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return first.get();
+            });
+            Future<Boolean> secondResult = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return second.get();
+            });
+
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            return new boolean[] {
+                    firstResult.get(10, TimeUnit.SECONDS),
+                    secondResult.get(10, TimeUnit.SECONDS)
+            };
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
     }
 
     private static SnippetRequest snippetRequest(List<String> tags) {
