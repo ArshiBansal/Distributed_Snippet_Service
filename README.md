@@ -1,226 +1,224 @@
-# Distributed Snippet Service
-
 <div align="center">
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=24&pause=1000&color=2563EB&center=true&vCenter=true&width=720&lines=Snippets%2C+versions%2C+and+workspaces;Java+21+%7C+Spring+Boot+%7C+PostgreSQL;React+%7C+TypeScript+%7C+Redis" alt="Distributed Snippet Service technology typing banner" />
-
-[![CI](https://github.com/ArshiBansal/Distributed_Snippet_Service/actions/workflows/ci.yml/badge.svg)](https://github.com/ArshiBansal/Distributed_Snippet_Service/actions/workflows/ci.yml)
-[![Java](https://img.shields.io/badge/Java-21-2563EB?style=flat-square&logo=openjdk&logoColor=white)](https://www.java.com/)
-[![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.4.5-16803A?style=flat-square&logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
-[![React](https://img.shields.io/badge/React-19-087F5B?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-7C3AED?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-1D4ED8?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Redis](https://img.shields.io/badge/Redis-7-B91C1C?style=flat-square&logo=redis&logoColor=white)](https://redis.io/)
-[![License](https://img.shields.io/badge/License-Proprietary-374151?style=flat-square)](LICENSE)
+<img src="assets/readme-header.svg" alt="Animated Distributed Snippet Service banner with a quick-start command, Create, Version, Find, and Share labels, and a connected Create-to-Share workflow." width="100%" />
 
 </div>
 
-**Distributed Snippet Service** is a full-stack snippet-sharing application for creating, organizing, protecting, versioning, and collaboratively managing code or text.
+Keep the small things worth reusing: a query, a configuration fragment, a function you always look up twice. **Distributed Snippet Service** gives those fragments a home, preserves their revisions, and makes sharing an explicit choice.
 
-> [!IMPORTANT]
-> This is a **proprietary, non-open-source project**. Copyright (c) 2026 Arshi Bansal. All rights reserved. No permission to use, copy, modify, or redistribute this project is granted except with separate written authorization from the copyright holder.
+<p align="center"><em>Create with care. Keep the history. Share with intent.</em></p>
 
-> [!NOTE]
-> The application is suitable for **local development and evaluation**. It is not presented as production-certified; HTTPS, managed credentials, network controls, monitoring, backups, and a reviewed proxy configuration are required before public exposure.
+<h2 id="01-start-here">
+  <img src="assets/readme-heading-01.svg" alt="01 Quick start" width="100%" />
+</h2>
 
-## At a glance
+The local stack has two parts: Compose runs the API and data services; Vite runs the browser app in a separate terminal.
 
-| Area | Included |
+<p align="center">
+  <img src="assets/readme-local-start.svg" alt="Two terminal cards for Distributed Snippet Service: start the API, PostgreSQL, and Redis with Docker Compose, then run the frontend with npm and open localhost port 5173." width="100%" />
+</p>
+
+### Requirements
+
+| Setup path | You need |
 | --- | --- |
-| **Purpose** | Private and shared snippet storage, discovery, version history, and collaboration |
-| **Backend** | Java 21, Spring Boot 3.4.5, Spring Security, JPA/Hibernate, Flyway, Actuator |
-| **Databases** | PostgreSQL 16 for durable data and full-text search; Redis 7 for sessions, cache, and rate limits |
-| **Frontend** | React 19, TypeScript 5.8, Vite 6.3, Vitest |
-| **API** | REST/JSON under `/api`, plus `text/plain` raw snippet responses |
-| **Deployment** | Docker Compose for local services and a multi-stage API container |
-| **Status** | `Local development-ready` · <u>not production-certified</u> · proprietary |
+| Compose API + data services | Docker Engine and the Compose plugin |
+| Frontend | Node.js 20+ and npm 9+ |
+| Direct backend run | JDK 21+, Maven 3.9+, PostgreSQL 15+, and Redis 7+ |
 
----
+The container build supplies Java and Maven inside Docker; they are not needed on the host for the Compose path.
 
-## Technology stack
+### Start the local stack
 
-| Layer | Technology | Responsibility |
-| --- | --- | --- |
-| Browser UI | React 19 + TypeScript 5.8 | Editing, browsing, favorites, workspaces, versions, sharing controls |
-| Build/dev server | Vite 6.3 | Frontend development and production asset generation |
-| API | Java 21 + Spring Boot 3.4.5 | REST routes, validation, security, business rules |
-| Persistence | Spring Data JPA/Hibernate | PostgreSQL mappings and transactions |
-| Schema management | Flyway | Ordered, repeatable startup migrations |
-| Search/durable storage | PostgreSQL 16 | Accounts, snippets, history, tags, favorites, workspaces, search vectors |
-| Ephemeral/shared state | Redis 7 | 24-hour sessions, public-search cache, rate-limit counters |
-| Operations | Spring Actuator + Micrometer | Health, liveness, readiness, and Prometheus metrics |
-| Containerization | Docker + Docker Compose | Local API, PostgreSQL, and Redis services |
+The CodeSnap-style card above shows both terminal sequences. Run its Compose panel from the repository root first, then use the frontend panel in a second terminal.
 
----
+Open <http://localhost:5173>. Vite sends `/api` requests to the API on port `8080`. Compose does **not** start the frontend.
 
-## Features
+<table align="center">
+  <thead>
+    <tr><th align="left">Local service</th><th align="left">Address</th></tr>
+  </thead>
+  <tbody>
+    <tr><td align="left">Frontend</td><td align="left"><a href="http://localhost:5173"><code>http://localhost:5173</code></a></td></tr>
+    <tr><td align="left">API</td><td align="left"><a href="http://localhost:8080"><code>http://localhost:8080</code></a></td></tr>
+    <tr><td align="left">PostgreSQL</td><td align="left"><code>127.0.0.1:5432</code></td></tr>
+    <tr><td align="left">Redis</td><td align="left"><code>127.0.0.1:6379</code></td></tr>
+  </tbody>
+</table>
 
-### Account and sharing
-
-- Registration and login with BCrypt password hashing and 24-hour opaque bearer sessions stored in Redis.
-- Password changes and full-session revocation; account deletion requires password confirmation and ownership transfer for any shared workspace.
-- Public, unlisted, and private snippet visibility, with optional BCrypt-hashed password protection.
-- Configurable expiration: 1 hour, 1 day, 7 days, or 30 days.
-- Owner-only snippet listing and paginated, searchable favorites.
-- Link rotation that invalidates the old share ID while preserving version history and favorites.
-
-### Versions and editing
-
-- Immutable version snapshots on creation and every edit.
-- Side-by-side version comparison and restoration as a new version.
-- Optimistic locking: concurrent edits return **HTTP 409** instead of silently overwriting data.
-- Syntax-highlighted previews for common code tokens; plain text remains text.
-- Raw snippet delivery as `text/plain` with `nosniff` and `no-store` headers.
-
-### Search and organization
-
-- PostgreSQL full-text search for public and owner snippet lists.
-- Stored generated search vectors and a GIN index.
-- Redis-backed public-search cache with a 20-second TTL, cleared after writes.
-- Searchable tags, paginated snippets, and a signed-in favorites list.
-
-### Workspaces and collaboration
-
-- Shared workspaces with **owner**, **editor**, and **viewer** roles.
-- Seven-day in-app invitations to existing usernames; no external email provider.
-- Invitation inbox, owner-only pending-invitation controls, acceptance, and decline.
-- Editors can create and manage workspace snippets; viewers can read.
-- Workspace snippets are never publicly listed or accessible outside membership.
-- Activity feed for the 50 most recent workspace events, retained for the workspace lifetime.
+Stop the foreground processes with **Ctrl+C** in their respective terminals.
 
 > [!TIP]
-> Use *unlisted* for a link-only snippet, *private* for owner or workspace-only access, and *public* for discoverable listings.
+> `GET /api/health` shows that the API responds. `GET /actuator/health/readiness` also checks PostgreSQL and Redis.
 
----
+> [!IMPORTANT]
+> Compose uses loopback port bindings and a local-only password fallback. Do not expose this stack publicly or carry the fallback into a deployment.
 
-## Architecture and request flow
+<h2 id="02-project-at-a-glance">
+  <img src="assets/readme-heading-02.svg" alt="02 Service overview" width="100%" />
+</h2>
+
+<table align="center">
+  <thead>
+    <tr><th align="left">Piece</th><th align="left">Responsibility</th></tr>
+  </thead>
+  <tbody>
+    <tr><td align="left">React + TypeScript</td><td align="left">Browser interface and API client</td></tr>
+    <tr><td align="left">Java 21 / Spring Boot 3.4.5</td><td align="left">HTTP API, access rules, and application behavior</td></tr>
+    <tr><td align="left">PostgreSQL</td><td align="left">Durable accounts, snippets, versions, and workspace records</td></tr>
+    <tr><td align="left">Redis 7</td><td align="left">Expiring sessions, shared rate limits, and brief public-search caching</td></tr>
+    <tr><td align="left">Flyway</td><td align="left">Applies versioned database migrations during API startup</td></tr>
+    <tr><td align="left">OpenAPI 3.1</td><td align="left">API contract in <a href="openapi.yaml"><code>openapi.yaml</code></a></td></tr>
+  </tbody>
+</table>
+
+This is a full-stack web application, not a hosted snippet catalog or a public API product. Personal snippets can be searched or shared by link; workspace snippets are limited to members.
+
+### What it does
+
+- Organizes snippets with language labels, tags, favorites, full-text search, and pagination.
+- Keeps immutable versions, supports restoring an earlier version, and rejects stale concurrent edits with **409 Conflict**.
+- Offers `PUBLIC`, `UNLISTED`, and `PRIVATE` visibility, optional snippet passwords, and fixed expiration choices.
+- Shares private snippets through workspaces with owner, editor, and viewer roles.
+- Tracks workspace membership and content changes in a member-visible activity feed.
+- Serves a raw snippet as `text/plain` with `nosniff` and `no-store` headers.
+
+<h2 id="03-request-path">
+  <img src="assets/readme-heading-03.svg" alt="03 Request lifecycle" width="100%" />
+</h2>
 
 ```mermaid
 flowchart LR
-    Browser["React + TypeScript"] -->|HTTP /api| Vite["Vite dev proxy"]
-    Vite -->|local port 8080| API["Spring Boot API"]
-    Browser -->|production static assets| CDN["Static web server/CDN"]
-    CDN -->|/api proxy| API
-    API -->|JPA/Flyway| PG[(PostgreSQL)]
-    API -->|sessions/cache/limits| Redis[(Redis)]
+    Browser["Browser<br/>React + TypeScript"] -->|"/api in development"| Vite["Vite proxy"]
+    Vite --> API["Spring Boot API"]
+    Browser -->|"/api in deployment"| Edge["HTTPS web host / reverse proxy"]
+    Edge --> API
+    API -->|durable records + migrations| PG[("PostgreSQL")]
+    API -->|sessions, limits, short cache| Redis[("Redis")]
     API -->|JSON or text/plain| Browser
 
-    subgraph "Public boundary"
-        CDN
-    end
-
-    subgraph "Private application boundary"
-        API
-        PG
-        Redis
-    end
+    classDef client fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef service fill:#e0e7ff,stroke:#6366f1,color:#312e81
+    classDef store fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    class Browser,Vite,Edge client
+    class API service
+    class PG,Redis store
 ```
 
-1. React sends requests through `frontend/src/api.ts`.
-2. Vite forwards `/api` to `http://localhost:8080` during local development.
-3. Spring routes each request through Security and a controller.
-4. Controllers delegate rules to services.
-5. Services use JPA repositories for PostgreSQL and Redis for expiring/shared state.
-6. The API returns JSON or plain text; React renders the response.
+In development, `frontend/src/api.ts` calls the API through Vite. In deployment, the frontend is built as static files and served separately; the web host or reverse proxy routes `/api` to a private API listener. PostgreSQL is the source of truth. Redis holds short-lived or shared state, not the durable snippet records.
 
-During snippet creation, the React form reaches `SnippetController`, then `SnippetService`, then snippet repositories. PostgreSQL stores the snippet and initial version; Redis is used for sessions and rate limits rather than durable snippet data.
+<h2 id="04-snippets-and-sharing">
+  <img src="assets/readme-heading-04.svg" alt="04 Snippet lifecycle and sharing" width="100%" />
+</h2>
 
----
+### Visibility is a discovery rule
 
-## Project layout
+<table align="center">
+  <thead>
+    <tr><th align="left">Mode</th><th align="left">Listed in public search?</th><th align="left">Read access</th></tr>
+  </thead>
+  <tbody>
+    <tr><td align="left"><code>PUBLIC</code></td><td align="left">Yes</td><td align="left">Anyone; an optional snippet password may still be required</td></tr>
+    <tr><td align="left"><code>UNLISTED</code></td><td align="left">No</td><td align="left">Anyone with the direct link, subject to an optional password</td></tr>
+    <tr><td align="left"><code>PRIVATE</code></td><td align="left">No</td><td align="left">Owner or authorized workspace members</td></tr>
+  </tbody>
+</table>
 
-```text
-frontend/src/                 React application and tests
-frontend/src/App.tsx          Main UI and interactions
-frontend/src/api.ts           Browser-to-API client
-frontend/package.json         Frontend dependencies and scripts
-frontend/package-lock.json    Locked frontend dependency tree
+> [!NOTE]
+> ~~Unlisted means private.~~ Unlisted snippets are link-accessible, not membership-protected. Use `PRIVATE` when access must be restricted to the owner or workspace members.
 
-src/main/java/com/distributedsnippetservice/
-  account/                    Registration, login, password, and sessions
-  workspace/                 Workspaces, invitations, roles, activity
-  snippet/                   Snippet rules, versions, search, favorites
-  security/                   Session authentication and Redis rate limits
-  config/                     Spring Security and Redis configuration
-  common/                     Shared API errors and exception handling
+Password-protected reads send `X-Snippet-Password`. Snippets may have no expiration or expire after 1 hour, 1 day, 7 days, or 30 days.
 
-src/main/resources/
-  application.yml             Runtime configuration
-  db/migration/               Flyway V1-V6 database migrations
+### Workspace roles
 
-src/test/java/                Backend unit/integration tests
-.github/workflows/ci.yml      Backend and frontend CI
-compose.yaml                  Local PostgreSQL, Redis, and API services
-Dockerfile                    Multi-stage API container build
-openapi.yaml                  Machine-readable OpenAPI 3.1 contract
-DEPLOYMENT.md                 Deployment and operations guide
-STACK_GUIDE.md                Architecture and technology guide
-pom.xml                       Maven and backend dependency manifest
-.env.example                  Example direct-run environment variables
-LICENSE                       Proprietary rights notice
+```mermaid
+flowchart TD
+    Item["Snippet"] --> Type{"Personal or workspace?"}
+    Type -->|Personal| Visibility{"Visibility"}
+    Visibility --> Public["PUBLIC<br/>discoverable"]
+    Visibility --> Unlisted["UNLISTED<br/>direct link"]
+    Visibility --> Private["PRIVATE<br/>owner only"]
+    Type -->|Workspace| Member["PRIVATE<br/>member access required"]
+    Member --> Role{"Role"}
+    Role --> Owner["OWNER<br/>manage workspace + membership"]
+    Role --> Editor["EDITOR<br/>change snippets"]
+    Role --> Viewer["VIEWER<br/>read snippets"]
+
+    classDef decision fill:#e0e7ff,stroke:#6366f1,color:#312e81
+    classDef shared fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef member fill:#ccfbf1,stroke:#0f766e,color:#134e4a
+    class Type,Visibility,Role decision
+    class Public,Unlisted shared
+    class Private,Member,Owner,Editor,Viewer member
 ```
 
-See [STACK_GUIDE.md](STACK_GUIDE.md) for the guided stack and request walkthrough, [openapi.yaml](openapi.yaml) for the API contract, and [DEPLOYMENT.md](DEPLOYMENT.md) for deployment operations.
+<table align="center">
+  <thead>
+    <tr><th align="left">Capability</th><th align="left">Owner</th><th align="left">Editor</th><th align="left">Viewer</th></tr>
+  </thead>
+  <tbody>
+    <tr><td align="left">Read workspace snippets and activity</td><td align="left">Yes</td><td align="left">Yes</td><td align="left">Yes</td></tr>
+    <tr><td align="left">Create, edit, or delete workspace snippets</td><td align="left">Yes</td><td align="left">Yes</td><td align="left">No</td></tr>
+    <tr><td align="left">Invite or manage members</td><td align="left">Yes</td><td align="left">No</td><td align="left">No</td></tr>
+    <tr><td align="left">Transfer ownership or delete the workspace</td><td align="left">Yes</td><td align="left">No</td><td align="left">No</td></tr>
+  </tbody>
+</table>
 
----
+Invitations go to existing usernames, expire after seven days, and grant no access until accepted. There is no email integration. Activity is visible to current members and returns up to the 50 newest events.
 
-## Requirements
+<h2 id="05-api-walkthrough">
+  <img src="assets/readme-heading-05.svg" alt="05 API examples" width="100%" />
+</h2>
 
-| Component | Required version |
+Application endpoints live under `/api`; JSON fields use `camelCase`. After registration or login, pass the bearer token in `Authorization`.
+
+<p align="center">
+  <img src="assets/readme-api-request.svg" alt="A dark, blue-and-teal API code card showing a bearer-authenticated POST request to create a snippet with title, content, language, and unlisted visibility." width="100%" />
+</p>
+
+The card shows the route, bearer header, content type, and a representative payload. Use [`openapi.yaml`](openapi.yaml) for the complete request and response contract.
+
+### Routes to know
+
+| Use | Representative routes |
 | --- | --- |
-| JDK | 21+ |
-| Maven | 3.9+ |
-| Node.js | 20+ |
-| npm | 9+ |
-| PostgreSQL | 15+ (Compose uses 16) |
-| Redis | 7+ |
-| Docker Engine + Compose plugin | Docker Compose path |
+| Authentication | `POST /api/auth/register`, `/login`, `/logout`; `GET /api/auth/me` |
+| Account | `PUT /api/auth/password`; `POST /api/auth/sessions/revoke`; `DELETE /api/auth/me` |
+| Snippets | `GET/POST /api/snippets`; `GET/PUT/DELETE /api/snippets/{id}` |
+| Search and favorites | `GET /api/snippets?q=&page=1&size=20`, `/mine`, `/favorites`; `POST/DELETE /api/snippets/{id}/favorite` |
+| Raw text, links, history | `GET /api/snippets/{id}/raw`; `POST /api/snippets/{id}/rotate-link`; `/versions` and `/versions/{version}/restore` |
+| Workspaces | `GET/POST /api/workspaces`; `GET/DELETE /api/workspaces/{workspaceId}` |
+| Members and invitations | `/api/workspaces/{workspaceId}/members`; `/invitations`; `/api/workspaces/invitations/...` |
+| Workspace data | `/api/workspaces/{workspaceId}/snippets`, `/activity`, `/transfer` |
 
-The repository includes `.java-version` (`21`) and `.nvmrc` (`20`) selectors, but these files do **not** install runtimes.
+`POST /api/workspaces/{workspaceId}/members` remains as a compatibility alias for creating a pending invitation; use `/invitations` in new clients. The complete contract is in [`openapi.yaml`](openapi.yaml).
 
-There is no `requirements.txt`: this project has no Python runtime or Python dependencies. Maven resolves `pom.xml`; npm uses `frontend/package-lock.json` for reproducible installs.
+### Request limits
 
----
+| Field | Rule |
+| --- | --- |
+| `title` | 1-120 characters |
+| `content` | Maximum 100,000 UTF-8 bytes |
+| `language` | 1-32 letters, digits, `_`, `+`, `#`, `.` or `-` |
+| `visibility` | `PUBLIC`, `UNLISTED`, or `PRIVATE`; workspace snippets must be `PRIVATE` |
+| `password` | Optional; 4-72 UTF-8 bytes |
+| `expiresIn` | `null`, `3600`, `86400`, `604800`, or `2592000` seconds |
+| `tags` | At most 12; values are trimmed and normalized to lowercase |
 
-## Setup
+On updates, `keepExpiration` preserves the current expiry and `clearPassword` removes a snippet password. Account passwords are 10-72 UTF-8 bytes. Search text is capped at 100 characters; pages default to 20 results and allow up to 50. API errors use `{"error":"..."}`.
 
-### Option A: Docker Compose
+<h2 id="06-develop-locally">
+  <img src="assets/readme-heading-06.svg" alt="06 Local development" width="100%" />
+</h2>
 
-Docker Compose starts PostgreSQL, Redis, and the API. It **does not** start the frontend.
+Compose is the shortest path. For a host-run backend, start PostgreSQL and Redis yourself, create a database, then launch Spring Boot.
 
-```powershell
-docker compose up --build
-```
+<pre><code><em>CREATE USER snippets WITH PASSWORD 'replace-with-a-local-password';
+CREATE DATABASE snippets OWNER snippets;</em></code></pre>
 
-- API: <http://localhost:8080>
-- PostgreSQL: loopback port `5432`
-- Redis: loopback port `6379`
-- Frontend: start separately at <http://localhost:5173>
+From the repository root in PowerShell:
 
-The Compose password fallback is for local development only. Set a replacement before any non-local use:
-
-```powershell
-$env:DATABASE_PASSWORD = "replace-with-a-local-password"
-docker compose up --build
-```
-
-### Option B: direct local run
-
-#### 1. Start PostgreSQL and Redis
-
-Create a local database and account:
-
-```sql
-CREATE USER snippets WITH PASSWORD 'replace-with-a-local-password';
-CREATE DATABASE snippets OWNER snippets;
-```
-
-#### 2. Configure the backend
-
-PowerShell:
-
-```powershell
-$env:DATABASE_URL = "jdbc:postgresql://localhost:5432/snippets"
+<pre><code><em>$env:DATABASE_URL = "jdbc:postgresql://localhost:5432/snippets"
 $env:DATABASE_USERNAME = "snippets"
 $env:DATABASE_PASSWORD = "replace-with-a-local-password"
 $env:REDIS_HOST = "localhost"
@@ -228,303 +226,157 @@ $env:REDIS_PORT = "6379"
 $env:FRONTEND_ORIGIN = "http://localhost:5173"
 $env:TRUSTED_PROXY_REGEX = "127[.]0[.]0[.]1|::1"
 $env:SERVER_PORT = "8080"
-```
+mvn spring-boot:run</em></code></pre>
 
-Flyway applies the SQL migrations on API startup. `DATABASE_PASSWORD` has no production default.
+To run the browser app alongside this host-run API, follow the frontend panel in the [start card](#01-start-here).
 
-#### 3. Run the API
+Flyway applies pending migrations at startup. `.env.example` contains sample values but PowerShell does not load it automatically. `DATABASE_PASSWORD` has no application default for a direct run.
 
-```powershell
-mvn spring-boot:run
-```
+<h2 id="07-runtime-settings">
+  <img src="assets/readme-heading-07.svg" alt="07 Configuration" width="100%" />
+</h2>
 
-The API is available at <http://localhost:8080>. Health is available at `GET http://localhost:8080/api/health`.
-
-#### 4. Run the frontend
-
-```powershell
-Set-Location frontend
-npm ci
-npm run dev
-```
-
-Open <http://localhost:5173>. Vite proxies `/api` requests to the backend.
-
-> [!CAUTION]
-> Do not expose PostgreSQL or Redis publicly. For local development, Compose publishes PostgreSQL and Redis only on loopback interfaces.
-
----
-
-## Environment variables
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/snippets` | PostgreSQL JDBC URL |
-| `DATABASE_USERNAME` | `snippets` | Database user |
-| `DATABASE_PASSWORD` | **required** | Database password; no production default |
-| `REDIS_HOST` | `localhost` | Redis host |
-| `REDIS_PORT` | `6379` | Redis port |
-| `SERVER_PORT` | `8080` | API HTTP port |
-| `FRONTEND_ORIGIN` | `http://localhost:5173` | Exact CORS origin |
-| `TRUSTED_PROXY_REGEX` | `127[.]0[.]0[.]1\|::1` | Immediate trusted proxy IP pattern |
-| `SNIPPET_CLEANUP_INTERVAL` | `PT5M` | Spring duration for cleanup runs |
-| `SNIPPET_CLEANUP_BATCH_SIZE` | `500` | Rows deleted per cleanup batch |
-| `SNIPPET_CLEANUP_MAX_BATCHES` | `20` | Maximum cleanup batches per run |
-
-Standard Spring Redis properties such as `SPRING_DATA_REDIS_USERNAME`, `SPRING_DATA_REDIS_PASSWORD`, and `SPRING_DATA_REDIS_SSL_ENABLED` can also be supplied. Use credential-protected and TLS-configured Redis services in deployed environments.
-
----
-
-## API overview
-
-All application routes are under `/api`. JSON properties use camelCase. After registration or login, send `Authorization: Bearer <token>`.
-
-| Group | Representative routes | Access |
-| --- | --- | --- |
-| Health | `GET /api/health` | Public |
-| Actuator | `GET /actuator/health`, `/liveness`, `/readiness`, `/prometheus` | Health public; metrics signed in |
-| Auth | `POST /api/auth/register`, `POST /login`, `POST /logout`, `GET /me` | Public or signed in |
-| Account | `PUT /api/auth/password`, `POST /sessions/revoke`, `DELETE /me` | Signed in |
-| Workspaces | `GET/POST /api/workspaces`, `/{id}/members`, `/{id}/snippets`, `/{id}/activity` | Workspace member or owner/editor where applicable |
-| Invitations | `/api/workspaces/invitations`, `/{id}/invitations/{invitationId}/accept`, `/decline` | Invited account or workspace owner |
-| Snippets | `GET/POST /api/snippets`, `GET/PUT/DELETE /api/snippets/{id}` | Public or signed in according to visibility and role |
-| Versions | `GET /api/snippets/{id}/versions`, `POST /.../{version}/restore` | Owner or workspace editor |
-| Favorites | `POST/DELETE /api/snippets/{id}/favorite`, `GET /api/snippets/favorites` | Signed in |
-| Compatibility | ~~`POST /api/workspaces/{id}/members`~~ | Deprecated alias for creating a pending invitation |
-
-### Core snippet routes
-
-| Method and route | Purpose |
+| Variable | Local default or purpose |
 | --- | --- |
-| `GET /api/snippets?q=&page=1&size=20` | Search public, unexpired snippets |
-| `GET /api/snippets/mine?q=&page=1&size=20` | List the current user's unexpired snippets |
-| `GET /api/snippets/favorites?q=&page=1&size=20` | List visible favorite snippets |
-| `POST /api/snippets` | Create a snippet |
-| `GET /api/snippets/{id}` | Read a visible snippet; password-protected reads use `X-Snippet-Password` |
-| `GET /api/snippets/{id}/raw` | Read plain text |
-| `PUT /api/snippets/{id}` | Update and append a version |
-| `DELETE /api/snippets/{id}` | Delete a snippet and associated history |
-| `POST /api/snippets/{id}/rotate-link` | Replace the share ID |
+| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/snippets` |
+| `DATABASE_USERNAME` | `snippets` |
+| `DATABASE_PASSWORD` | Required for direct runs; no application default |
+| `REDIS_HOST`, `REDIS_PORT` | `localhost`, `6379` |
+| `SERVER_PORT` | `8080` |
+| `FRONTEND_ORIGIN` | Exact CORS origin; local default `http://localhost:5173` |
+| `TRUSTED_PROXY_REGEX` | Immediate trusted proxy pattern; default is loopback only |
+| `SNIPPET_CLEANUP_INTERVAL` | `PT5M` |
+| `SNIPPET_CLEANUP_BATCH_SIZE` | `500` |
+| `SNIPPET_CLEANUP_MAX_BATCHES` | `20` |
 
-### Workspace routes
+Compose supplies a development-only database password fallback. Redis username/password and TLS can also be set with Spring Boot's standard `SPRING_DATA_REDIS_*` properties. Check the target service's configuration before deployment.
 
-| Method and route | Purpose |
+<h2 id="08-operations-and-security">
+  <img src="assets/readme-heading-08.svg" alt="08 Security and operations" width="100%" />
+</h2>
+
+| Boundary | What the application does |
 | --- | --- |
-| `GET /api/workspaces` | List joined workspaces and roles |
-| `POST /api/workspaces` | Create an owner-managed workspace |
-| `GET /api/workspaces/{id}/members` | List members |
-| `POST /api/workspaces/{id}/invitations` | Invite an existing username as editor or viewer |
-| `GET /api/workspaces/{id}/invitations` | List pending workspace invitations |
-| `DELETE /api/workspaces/{id}/invitations/{invitationId}` | Cancel an invitation |
-| `POST /api/workspaces/invitations/{invitationId}/accept` | Accept an invitation |
-| `POST /api/workspaces/invitations/{invitationId}/decline` | Decline an invitation |
-| `GET /api/workspaces/{id}/activity` | Read the newest 50 workspace events |
-| `PUT /api/workspaces/{id}/members/{accountId}` | Change a member role |
-| `DELETE /api/workspaces/{id}/members/{accountId}` | Remove a member |
-| `POST /api/workspaces/{id}/transfer` | Transfer ownership |
-| `DELETE /api/workspaces/{id}` | Delete a workspace and its snippets |
-| `GET /api/workspaces/{id}/snippets?q=&page=1&size=20` | Search workspace snippets |
-| `POST /api/workspaces/{id}/snippets` | Create a workspace snippet |
+| Sessions | Opaque bearer tokens are stored in Redis and expire after 24 hours; password changes and explicit revocation invalidate active tokens |
+| Passwords | Account and snippet passwords are BCrypt-hashed |
+| Private resources | Authorization failures may return `404` rather than reveal that a private ID exists |
+| Rate limits | Per-IP Redis counters shared across API instances: 12 auth, 30 write, or 180 read requests per 60 seconds; throttles include `Retry-After` |
+| Proxy trust | Forwarded client IPs are accepted only from an immediate proxy matching `TRUSTED_PROXY_REGEX`; the default trusts loopback |
+| CORS | Restricted to `FRONTEND_ORIGIN`; credentialed CORS is disabled |
+| Public search | Redis cache lifetime is 20 seconds; writes clear the cache |
+| Expiration cleanup | At most `SNIPPET_CLEANUP_BATCH_SIZE x SNIPPET_CLEANUP_MAX_BATCHES` rows per run |
+| Account deletion | Requires current password and is blocked while the account owns a workspace |
 
-### Create or update a snippet
+**PostgreSQL is durable; Redis is not.** A Redis loss invalidates active sessions and may temporarily affect caching and rate limits. Keep the API, PostgreSQL, and Redis on private networks, use managed secrets, and configure the immediate proxy deliberately.
 
-```json
-{
-  "title": "Useful example",
-  "content": "const answer = 42;",
-  "language": "javascript",
-  "visibility": "PUBLIC",
-  "password": null,
-  "expiresIn": null,
-  "keepExpiration": false,
-  "clearPassword": false,
-  "tags": ["javascript", "utilities"]
-}
-```
-
-- `visibility`: `PUBLIC`, `UNLISTED`, or `PRIVATE`
-- `expiresIn`: `3600`, `86400`, `604800`, or `2592000` seconds
-- `keepExpiration: true`: preserve the existing expiration on update
-- `clearPassword: true`: remove the current snippet password
-- `password`: omit on update to keep it; set a value to replace it
-- Content: maximum 100,000 UTF-8 bytes
-- Title: 1–120 characters
-- Language: 1–32 characters
-- Tags: up to 12; each starts with a letter or number and contains at most 24 letters, numbers, spaces, `_`, or `-`
-- Account passwords: 10–72 UTF-8 bytes
-- Snippet passwords: 4–72 UTF-8 bytes
-
-Optimistic-lock conflicts return **409** and require reviewing the latest version before retrying. API errors use `{"error":"..."}`.
-
----
-
-## Security and operational limits
-
-> [!WARNING]
-> Redis is not a durable store. Loss or eviction invalidates sessions and can affect cache/rate-limit state, while PostgreSQL remains the source of truth.
-
-- Sessions use Redis, expire after 24 hours, and are revoked on logout.
-- BCrypt protects account and snippet passwords; plaintext passwords are not stored.
-- Password changes and account revocations invalidate all active session tokens.
-- Account deletion is blocked while the account owns a workspace; workspace ownership must be transferred or the workspace deleted first.
-- Private snippets and owner-only endpoints return not-found responses to non-owners to avoid confirming private IDs.
-- Workspace membership is required for workspace snippets. Removing a member revokes access immediately.
-- Invitations are one-time actions, expire after seven days, reveal no workspace content, and grant no access until accepted.
-- Activity entries are member-visible snapshots of account names and actions; they do not contain snippet contents or passwords.
-- React renders snippet bodies as text, and the raw endpoint is `text/plain`; pasted markup is never inserted as HTML.
-- Redis enforces a shared 60-second per-IP limit: 12 authentication requests, 30 writes, or 180 reads.
-- Forwarded client IP headers are trusted only when the immediate peer matches `TRUSTED_PROXY_REGEX`. The default trusts loopback only.
-- PostgreSQL search uses a generated `tsvector` and GIN index with the `simple` text-search configuration.
-- Prometheus metrics require a valid application bearer session and should be reachable only on a trusted monitoring network.
-- Expired snippets are filtered from reads/search and deleted in bounded batches. The defaults are 500 rows per batch and 20 batches per run.
-- Foreign-key cascades remove versions, tags, favorites, invitations, and activity associated with deleted snippets/workspaces where applicable.
-
-### Proxy requirements
-
-| Requirement | Correct behavior |
+| Probe | Meaning |
 | --- | --- |
-| Trusted peer | Match only actual immediate proxy addresses |
-| Forwarding headers | Proxy overwrites client-supplied forwarding headers |
-| Public network | Prevent direct public access to the API |
-| Pattern scope | Never use a catch-all or arbitrary-peer expression |
-| TLS | Terminate HTTPS at the reverse proxy/load balancer |
+| `GET /api/health` | Lightweight response; dependencies are not checked |
+| `GET /actuator/health` | Overall status, component detail suppressed |
+| `GET /actuator/health/liveness` | Process liveness |
+| `GET /actuator/health/readiness` | Readiness including PostgreSQL and Redis |
+| `GET /actuator/prometheus` | Prometheus metrics; valid application bearer session required |
 
-Tomcat honors forwarded IP data only for peers matched by `TRUSTED_PROXY_REGEX`. A catch-all proxy trust setting could allow clients to bypass rate limits by forging forwarding headers.
+Health routes are public at the application layer, though they hide component details. Restrict them to trusted probe networks. Keep metrics on a protected monitoring network.
 
----
+<h2 id="09-checks-and-ci">
+  <img src="assets/readme-heading-09.svg" alt="09 Testing and CI" width="100%" />
+</h2>
 
-## Tests
+Backend unit tests:
 
-Run these commands after the required toolchains and services are available:
+<pre><code><em>mvn test</em></code></pre>
 
-```powershell
-# Backend unit and integration verification
-mvn test
+Backend integration tests use real PostgreSQL and Redis. Start both and enable them with:
 
-# Frontend test suite
-Set-Location frontend
-npm test
-
-# Frontend type-check and production build
-npm run build
-```
-
-The Java tests cover snippet creation and versioning, full-text normalization, input bounds, authentication, workspace roles, and invitation authorization/expiry.
-
-The frontend tests cover draft validation, UTF-8 content/password limits, save workflows for personal and workspace snippets, and collaboration API requests.
-
-To enable backend integration tests locally:
-
-```powershell
-$env:RUN_INTEGRATION_TESTS = "true"
+<pre><code><em>$env:RUN_INTEGRATION_TESTS = "true"
 $env:DATABASE_URL = "jdbc:postgresql://localhost:5432/snippets"
 $env:DATABASE_USERNAME = "snippets"
 $env:DATABASE_PASSWORD = "replace-with-a-local-password"
 $env:REDIS_HOST = "localhost"
 $env:REDIS_PORT = "6379"
-mvn test
-```
+mvn test</em></code></pre>
 
-Integration tests use real PostgreSQL and Redis. There is no Testcontainers dependency.
+Frontend tests and production build:
 
----
+<pre><code><em>Set-Location frontend
+npm test
+npm run build</em></code></pre>
 
-## CI
+The frontend build type-checks before writing `frontend/dist/`.
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on pushes to `main`, pushes to `feat/**`, and pull requests.
-
-| Job | Environment | Commands |
+| GitHub Actions job | Environment | Checks |
 | --- | --- | --- |
-| Backend | Ubuntu, Temurin JDK 21, PostgreSQL 16, Redis 7 | `mvn --batch-mode verify` |
-| Frontend | Ubuntu, Node.js 20 | `npm ci --no-audit --no-fund`, `npm test`, `npm run build` |
+| Backend | Temurin JDK 21, PostgreSQL 16, Redis 7 | `mvn --batch-mode verify`, integration tests enabled |
+| Frontend | Node.js 20 | `npm ci`, `npm test`, `npm run build` |
 
----
+CI runs on pushes to `main`, `feat/**`, and pull requests.
 
-## Deployment
+<h2 id="10-troubleshooting">
+  <img src="assets/readme-heading-10.svg" alt="10 Troubleshooting guide" width="100%" />
+</h2>
 
-The repository builds a backend container only:
+| Symptom | Start with |
+| --- | --- |
+| API container restarts | `docker compose ps` and `docker compose logs api postgres redis`; check database credentials and readiness |
+| Browser requests fail | Confirm API `8080`, Vite `5173`, and the exact `FRONTEND_ORIGIN` |
+| Direct API cannot connect to PostgreSQL | Verify JDBC URL, username/password, database existence, and connectivity |
+| Private snippet or workspace returns 404 | Check visibility, owner identity, and current workspace membership |
+| API returns 429 | Wait for `Retry-After`; counters are shared per client IP through Redis |
+| Integration tests cannot connect | Start PostgreSQL and Redis; verify `RUN_INTEGRATION_TESTS` and connection values |
+| A local port is unavailable | Check `5432`, `6379`, and `8080`; resolve the conflict or change port mappings |
 
-```dockerfile
-# Dockerfile summary
-# Build stage: Maven 3.9 + Temurin JDK 21
-# Runtime: Temurin JRE 21
-# Container user: UID 10001
-```
+For reverse-proxy and release issues, see [DEPLOYMENT.md](DEPLOYMENT.md).
 
-Build and tag the API image:
+<h2 id="11-deployment-and-recovery">
+  <img src="assets/readme-heading-11.svg" alt="11 Deployment and recovery" width="100%" />
+</h2>
 
-```powershell
-docker build -t distributed-snippet-service:release .
-```
+This project is intended for local development and evaluation; it is not production-certified.
 
-Build the React assets separately:
+The Dockerfile builds the API only: Maven 3.9 and Temurin JDK 21 build the JAR, which runs on a Java 21 JRE as UID `10001`. Build the frontend separately with `npm ci` and `npm run build`; publish `frontend/dist/` through a static host or CDN and route `/api` to the private API.
 
-```powershell
-Set-Location frontend
-npm ci
-npm run build
-```
+Before any public deployment, terminate TLS at a trusted edge, keep PostgreSQL/Redis/API private, set `FRONTEND_ORIGIN` to the exact browser origin, supply secrets through the platform, and limit `TRUSTED_PROXY_REGEX` to immediate proxy addresses. Flyway migrations run using the configured database account, which needs schema privileges; deploy a single migration-capable instance during schema changes. `DEPLOYMENT.md` has proxy examples, release steps, health checks, and operational detail.
 
-Publish `frontend/dist/` to a static web server or CDN. Place the frontend and API behind HTTPS, route `/api/` to the private API, and do not expose PostgreSQL, Redis, or the API directly to the internet.
+PostgreSQL stores the durable account, snippet, version, workspace, invitation, and activity records. Use provider backups or encrypted dumps held separately, and test restore in an isolated environment. The following example is for the local Compose database:
 
-Before deployment:
+<pre><code><em>cmd.exe /c "docker compose exec -T postgres pg_dump -U snippets -d snippets --format=custom &gt; snippets.dump"
+cmd.exe /c "docker compose exec -T postgres pg_restore -U snippets -d snippets --clean --if-exists &lt; snippets.dump"</em></code></pre>
 
-1. Set secrets through the deployment platform.
-2. Configure PostgreSQL TLS and a least-privilege database identity.
-3. Configure Redis authentication/TLS if supported by the service.
-4. Set `FRONTEND_ORIGIN` to the exact deployed HTTPS origin.
-5. Set `TRUSTED_PROXY_REGEX` to actual proxy addresses.
-6. Restrict health, metrics, database, and Redis networks.
-7. Back up PostgreSQL and verify the restore procedure.
-8. Deploy one migration-capable instance at a time during schema changes.
+> [!IMPORTANT]
+> The restore command replaces matching database objects. Use it only with an approved recovery plan against a disposable or deliberately recovered target, never casually against a live database.
 
-Flyway applies pending migrations at startup using the configured database account. That account needs both application access and migration schema privileges. Back up before migration, review the migration, retain the previous application image, and roll back application code only when it remains schema-compatible. Do not edit Flyway history manually.
+<h2 id="12-repository-map">
+  <img src="assets/readme-heading-12.svg" alt="12 Project structure" width="100%" />
+</h2>
 
-For the full deployment checklist and reverse-proxy examples, see [DEPLOYMENT.md](DEPLOYMENT.md).
+| Path | What's there |
+| --- | --- |
+| `frontend/src/` | React UI, API client, and frontend tests |
+| `src/main/java/.../account/` | Registration, login, passwords, sessions |
+| `src/main/java/.../snippet/` | Snippet rules, search, versions, favorites |
+| `src/main/java/.../workspace/` | Workspaces, roles, invitations, activity |
+| `src/main/java/.../security/` | Session authentication and rate limits |
+| `src/main/resources/` | Spring settings and Flyway migrations |
+| `src/test/java/` | Backend tests |
+| `assets/` | README title and project-specific visuals |
+| `compose.yaml` | Local API, PostgreSQL, and Redis |
+| `Dockerfile` | API container build |
+| `openapi.yaml` | OpenAPI contract |
+| `DEPLOYMENT.md` | Deployment and recovery guide |
+| `STACK_GUIDE.md` | Architecture and stack guide |
+| `.github/workflows/ci.yml` | Automated checks |
+| `LICENSE` | Proprietary rights notice |
 
----
+<h2 id="13-license">
+  <img src="assets/readme-heading-13.svg" alt="13 License" width="100%" />
+</h2>
 
-## Backup and recovery
+This project is proprietary and all rights are reserved. No license to use, copy, modify, or redistribute this repository is granted without separate written permission from the copyright holder. See [LICENSE](LICENSE).
 
-PostgreSQL contains durable accounts, snippets, versions, workspaces, invitations, activity, tags, and favorites. Use provider backups/PITR or scheduled custom-format dumps, encrypt backups, and store them separately from the database.
+> **Useful code, remembered. Shared deliberately.**
+>
+> Start with [01 Quick start](#01-start-here).
 
-For the local Compose database:
-
-```powershell
-cmd.exe /c "docker compose exec -T postgres pg_dump -U snippets -d snippets --format=custom > snippets.dump"
-```
-
-Restore into an empty or deliberately recovered target:
-
-```powershell
-cmd.exe /c "docker compose exec -T postgres pg_restore -U snippets -d snippets --clean --if-exists < snippets.dump"
-```
-
-> [!CAUTION]
-> The restore command overwrites matching objects. Test restores periodically in an isolated environment and never run it against a live database without an approved recovery plan.
-
-Redis backup is not the recovery mechanism for durable application data. Re-provision Redis if sessions, cache, or rate limits are lost.
-
----
-
-## Usage and contribution
-
-- Review [STACK_GUIDE.md](STACK_GUIDE.md) before changing request or data flow.
-- Review [openapi.yaml](openapi.yaml) before changing externally visible API shapes.
-- Add or update Flyway migrations for PostgreSQL schema changes; never edit an applied migration.
-- Preserve authorization checks for workspace owner/editor/viewer roles.
-- Use text-safe rendering for snippet content; do not render user content as HTML.
-- Keep new environment variables documented in `.env.example`, `application.yml`, this README, and deployment guidance.
-- Run the smallest relevant backend/frontend test commands available after changes.
-
-Contributions are accepted only as permitted by the project owner. By participating, do not assume this repository grants any license beyond separate written authorization.
-
----
-
-<div align="center">
-
-**Distributed Snippet Service** · <kbd>Java 21</kbd> · <kbd>Spring Boot</kbd> · <kbd>PostgreSQL</kbd> · <kbd>Redis</kbd> · <kbd>React</kbd>
-
-<sub><i>Built for private, searchable, versioned snippets and governed team collaboration.</i></sub>
-
-</div>
+> [!IMPORTANT]
+> Proprietary project. Copyright (c) 2026 Arshi Bansal. All rights reserved. No permission to use, copy, modify, or redistribute is granted without separate written authorization. See [LICENSE](LICENSE).
