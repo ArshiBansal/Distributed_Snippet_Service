@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="112" viewBox="0 0 1200 112" role="img" aria-labelledby="svgTitle">
+  <title id="svgTitle">04 Snippet lifecycle and sharing</title>
+  <defs>
+    <linearGradient id="headingAccent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#60a5fa"/><stop offset="1" stop-color="#0f766e"/></linearGradient>
+  </defs>
+  <rect x="18" y="18" width="4" height="76" rx="2" fill="url(#headingAccent)"/>
+  <rect x="42" y="29" width="54" height="54" rx="12" fill="#dbeafe"/>
+  <text x="69" y="64" text-anchor="middle" fill="#1e3a8a" font-family="Segoe UI,Arial,sans-serif" font-size="17" font-weight="700">04</text>
+  <text x="120" y="64" fill="#2563eb" font-family="Segoe UI,Arial,sans-serif" font-size="25" font-weight="700">Snippet lifecycle and sharing</text>
+</svg>

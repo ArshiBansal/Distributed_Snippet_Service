@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-labelledby="title description">
+  <title id="title">Local start commands for Distributed Snippet Service</title>
+  <desc id="description">Two terminal panels show how to start the API with PostgreSQL and Redis using Docker Compose, then run the React frontend with npm.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#172554"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="340" rx="24" fill="url(#background)"/>
+  <rect x="1" y="1" width="1198" height="338" rx="23" fill="none" stroke="#334155"/>
+
+  <circle cx="34" cy="31" r="6" fill="#64748b"/>
+  <circle cx="56" cy="31" r="6" fill="#3b82f6"/>
+  <circle cx="78" cy="31" r="6" fill="#0f766e"/>
+  <text x="104" y="36" fill="#cbd5e1" font-family="Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" letter-spacing="1.8">LOCAL WORKBENCH</text>
+  <text x="1160" y="36" text-anchor="end" fill="#64748b" font-family="Segoe UI,Arial,sans-serif" font-size="12">DISTRIBUTED SNIPPET SERVICE</text>
+
+  <rect x="24" y="60" width="560" height="252" rx="16" fill="#111c32" stroke="#334155"/>
+  <rect x="616" y="60" width="560" height="252" rx="16" fill="#111c32" stroke="#334155"/>
+
+  <rect x="42" y="78" width="34" height="24" rx="7" fill="#1e3a8a"/>
+  <text x="59" y="95" text-anchor="middle" fill="#bfdbfe" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">01</text>
+  <text x="88" y="96" fill="#e2e8f0" font-family="Segoe UI,Arial,sans-serif" font-size="15" font-weight="700">API + POSTGRESQL + REDIS</text>
+  <text x="48" y="147" fill="#64748b" font-family="Consolas,'Courier New',monospace" font-size="14">PS&gt;</text>
+  <text x="91" y="147" fill="#e2e8f0" font-family="Consolas,'Courier New',monospace" font-size="16">docker compose up --build</text>
+  <path d="M48 168h510" stroke="#26364f"/>
+  <text x="48" y="204" fill="#94a3b8" font-family="Segoe UI,Arial,sans-serif" font-size="14">Starts the Spring API and local data services.</text>
+  <text x="48" y="236" fill="#60a5fa" font-family="Segoe UI,Arial,sans-serif" font-size="13" font-weight="600">API</text>
+  <text x="81" y="236" fill="#cbd5e1" font-family="Segoe UI,Arial,sans-serif" font-size="13">localhost:8080</text>
+  <text x="48" y="264" fill="#14b8a6" font-family="Segoe UI,Arial,sans-serif" font-size="13" font-weight="600">DATA</text>
+  <text x="91" y="264" fill="#cbd5e1" font-family="Segoe UI,Arial,sans-serif" font-size="13">PostgreSQL  ·  Redis</text>
+  <text x="48" y="291" fill="#64748b" font-family="Segoe UI,Arial,sans-serif" font-size="12">Compose does not start the browser app.</text>
+
+  <rect x="634" y="78" width="34" height="24" rx="7" fill="#134e4a"/>
+  <text x="651" y="95" text-anchor="middle" fill="#99f6e4" font-family="Segoe UI,Arial,sans-serif" font-size="12" font-weight="700">02</text>
+  <text x="680" y="96" fill="#e2e8f0" font-family="Segoe UI,Arial,sans-serif" font-size="15" font-weight="700">REACT FRONTEND</text>
+  <text x="640" y="139" fill="#64748b" font-family="Consolas,'Courier New',monospace" font-size="14">PS&gt;</text>
+  <text x="683" y="139" fill="#e2e8f0" font-family="Consolas,'Courier New',monospace" font-size="15">Set-Location frontend</text>
+  <text x="640" y="172" fill="#64748b" font-family="Consolas,'Courier New',monospace" font-size="14">PS&gt;</text>
+  <text x="683" y="172" fill="#e2e8f0" font-family="Consolas,'Courier New',monospace" font-size="15">npm ci</text>
+  <text x="640" y="205" fill="#64748b" font-family="Consolas,'Courier New',monospace" font-size="14">PS&gt;</text>
+  <text x="683" y="205" fill="#e2e8f0" font-family="Consolas,'Courier New',monospace" font-size="15">npm run dev</text>
+  <path d="M640 225h510" stroke="#26364f"/>
+  <text x="640" y="258" fill="#94a3b8" font-family="Segoe UI,Arial,sans-serif" font-size="13">Open the local app</text>
+  <text x="640" y="286" fill="#5eead4" font-family="Consolas,'Courier New',monospace" font-size="15">http://localhost:5173</text>
+</svg>
